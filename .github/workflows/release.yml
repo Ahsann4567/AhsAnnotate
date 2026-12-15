@@ -34,6 +34,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME publish/AhsAnnotate.exe `
-            --title "AhsAnnotate $env:GITHUB_REF_NAME" `
-            --generate-notes
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME publish/AhsAnnotate.exe --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME publish/AhsAnnotate.exe --title "AhsAnnotate $env:GITHUB_REF_NAME" --generate-notes
+          }
