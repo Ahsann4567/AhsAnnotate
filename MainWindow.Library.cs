@@ -235,6 +235,7 @@ public partial class MainWindow
             bool firstVisit = !entry.Visited;
             entry.Visited = true;
             _activeEntry = entry;
+            ClearRenderCache(); // cache belongs to the outgoing document
             _doc = doc; // previous document's bytes are released here
             _page = Math.Clamp(entry.Page, 0, doc.PageCount - 1);
             _strokes = AnnotationStore.Load(entry.Path);
@@ -256,19 +257,12 @@ public partial class MainWindow
             UpdateUndoButtons();
             SyncLibrarySelection();
 
-            Canvas.SetPage(null, doc.PageSizes[_page], CurrentPageStrokes());
-            if (firstVisit)
-            {
-                // First open of a document: Fit Width once. Later switches
-                // keep the user's zoom/position exactly (no refit).
-                _pendingFit = true;
-                if (Stage.ActualWidth > 0)
-                {
-                    _pendingFit = false;
-                    _ = Dispatcher.BeginInvoke(() => ApplyFit(ViewMode.FitWidth),
-                        System.Windows.Threading.DispatcherPriority.Loaded);
-                }
-            }
+            // Previous document stays displayed until this one's first
+            // bitmap is ready, then swaps instantly — no white screen.
+            // First open: Fit Width once, applied at swap time. Later
+            // switches keep zoom/position exactly (no refit).
+            _fitWidthOnNextSwap = firstVisit;
+            Canvas.PageSwapPending = true;
             await RenderCurrentPageAsync();
 
             // Suggestion banner when previous annotation came back.
@@ -344,6 +338,9 @@ public partial class MainWindow
                 Title = "AhsAnnotate";
                 ExportPdfBtn.IsEnabled = false;
                 ExportPngBtn.IsEnabled = false;
+                ClearRenderCache();
+                _displayedDoc = null;
+                _displayedPage = -1;
                 Canvas.SetPage(null, new Size(0, 0), Array.Empty<Models.Stroke>());
                 UpdatePageUi();
             }

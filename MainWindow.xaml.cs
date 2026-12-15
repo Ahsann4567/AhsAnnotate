@@ -32,8 +32,21 @@ public partial class MainWindow : Window
     private WindowStyle _prevStyle;
     private ResizeMode _prevResize;
     private double _topBarHeight;
+    private double _fullscreenShiftApplied;
 
+    // Page render cache: previous / current / next bitmaps only, at the
+    // current render DPI, so slide changes swap instantly with no white
+    // flash and no transition effect. Latest render request always wins.
+    private readonly Dictionary<int, BitmapSource> _pageCache = new();
+    private OpenDocument? _cacheDoc;
+    private int _cacheDpi;
+    private OpenDocument? _displayedDoc;
+    private int _displayedPage = -1;
+    private int _pendingEntryDirection;
+    private bool _fitWidthOnNextSwap;
     private int _renderSeq;
+    private CancellationTokenSource? _renderCts;
+    private CancellationTokenSource? _prefetchCts;
     private readonly DispatcherTimer _renderTimer;
     private readonly DispatcherTimer _autosaveTimer;
     private CancellationTokenSource? _thumbCts;
@@ -101,8 +114,9 @@ public partial class MainWindow : Window
             if (_doc == null) return;
             int target = _page + direction;
             if (target < 0 || target >= _doc.PageCount) return;
-            GoToPage(target);
-            Canvas.SetPageEntryOffset(direction); // reading flow for wheel slide change
+            // Reading-flow entry offset is applied at bitmap swap time, so
+            // the old slide never jumps while the new one loads.
+            GoToPage(target, direction);
         };
         Canvas.RadialMenuRequested += ShowRadialMenu;
 
@@ -137,15 +151,19 @@ public partial class MainWindow : Window
 
     private void RefreshCanvasStrokes() => Canvas.SetStrokes(CurrentPageStrokes());
 
-    private void GoToPage(int page)
+    private void GoToPage(int page, int entryDirection = 0)
     {
         if (_doc == null) return;
         page = Math.Clamp(page, 0, _doc.PageCount - 1);
-        if (page == _page) return;
+        if (page == _page && ReferenceEquals(_displayedDoc, _doc)) return;
         _page = page;
+        _pendingEntryDirection = entryDirection;
         if (_activeEntry != null) _activeEntry.Page = page;
-        // Zoom and position stay exactly as the user left them.
-        Canvas.SetPage(null, _doc.PageSizes[_page], CurrentPageStrokes());
+        // Zoom and position stay exactly as the user left them. The old
+        // slide (bitmap + its ink) stays on screen until the new bitmap
+        // is ready, then they swap instantly — no white, no effect.
+        if (!ReferenceEquals(_displayedDoc, _doc) || _displayedPage != _page)
+            Canvas.PageSwapPending = true;
         UpdatePageUi();
         ScheduleSessionSave();
         _ = RenderCurrentPageAsync();
@@ -190,6 +208,11 @@ public partial class MainWindow : Window
     private void ScheduleRender()
     {
         if (_doc == null || _doc.IsImage) return;
+        // Pan/scroll at an already-rendered DPI needs no re-render.
+        if (ReferenceEquals(_cacheDoc, _doc) && _cacheDpi == DesiredDpi() &&
+            _pageCache.ContainsKey(_page) &&
+            ReferenceEquals(_displayedDoc, _doc) && _displayedPage == _page)
+            return;
         _renderTimer.Stop();
         _renderTimer.Start();
     }
@@ -202,26 +225,143 @@ public partial class MainWindow : Window
         double targetPx = pageWidthPt * Canvas.ViewScale * dpiScale * 1.15;
         targetPx = Math.Min(targetPx, 6500);
         int dpi = (int)Math.Round(targetPx / pageWidthPt * 72);
-        return Math.Clamp(dpi, 72, 420);
+        dpi = Math.Clamp(dpi, 72, 420);
+        // Bucket to 25-DPI steps so small zoom changes reuse the cache
+        // instead of invalidating prev/current/next every notch.
+        return (int)Math.Ceiling(dpi / 25.0) * 25;
     }
 
-    private async Task RenderCurrentPageAsync()
+    /// <summary>
+    /// Shows the current page: instantly from the prev/current/next cache
+    /// when possible, otherwise renders in the background while the
+    /// previous slide stays fully displayed, then swaps bitmap + ink
+    /// together with no fade or effect. A sharper zoom re-render likewise
+    /// keeps the old bitmap until the new one is ready.
+    /// </summary>
+    private async Task<bool> RenderCurrentPageAsync()
     {
-        if (_doc == null) return;
-        int seq = ++_renderSeq;
-        int page = _page;
+        if (_doc == null) return false;
         var doc = _doc;
+        int page = _page;
         int dpi = DesiredDpi();
+
+        if (!ReferenceEquals(_cacheDoc, doc) || _cacheDpi != dpi)
+        {
+            _pageCache.Clear(); // document or zoom-DPI changed: cache invalid
+            _cacheDoc = doc;
+            _cacheDpi = dpi;
+        }
+
+        if (_pageCache.TryGetValue(page, out var cached))
+        {
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+                SwapToPage(doc, page, cached);
+            else if (!ReferenceEquals(Canvas.PageImage, cached))
+                Canvas.SetPageImage(cached);
+            PruneCache(doc);
+            _ = PrefetchNeighborsAsync(doc, dpi);
+            return true;
+        }
+
+        int seq = ++_renderSeq;
+        _renderCts?.Cancel();
+        _renderCts = new CancellationTokenSource();
+        _prefetchCts?.Cancel(); // current page render has priority
+        var token = _renderCts.Token;
         try
         {
-            var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi));
-            if (seq != _renderSeq || page != _page || !ReferenceEquals(doc, _doc)) return;
-            Canvas.SetPage(image, doc.PageSizes[page], CurrentPageStrokes());
+            var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi), token);
+            if (seq != _renderSeq || token.IsCancellationRequested ||
+                page != _page || !ReferenceEquals(doc, _doc))
+                return false; // stale: a newer slide/zoom request wins
+            _pageCache[page] = image;
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+                SwapToPage(doc, page, image);
+            else
+                Canvas.SetPageImage(image); // sharper bitmap, same page/ink
+            PruneCache(doc);
+            _ = PrefetchNeighborsAsync(doc, dpi);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch
         {
-            // Keep the previous render; a failed re-render must not lose the page.
+            if (seq != _renderSeq || page != _page || !ReferenceEquals(doc, _doc))
+                return false;
+            // Render failed: show this page's ink over the dark stage
+            // placeholder (never white, never the wrong slide).
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+                SwapToPage(doc, page, null);
+            else
+                Canvas.PageSwapPending = false;
+            return false;
         }
+    }
+
+    /// <summary>Instant swap of bitmap + page size + ink, then any pending
+    /// wheel entry offset / first-open Fit Width.</summary>
+    private void SwapToPage(OpenDocument doc, int page, BitmapSource? image)
+    {
+        _displayedDoc = doc;
+        _displayedPage = page;
+        Canvas.SetPage(image, doc.PageSizes[page], CurrentPageStrokes());
+        if (_pendingEntryDirection != 0)
+        {
+            int direction = _pendingEntryDirection;
+            _pendingEntryDirection = 0;
+            Canvas.SetPageEntryOffset(direction);
+        }
+        if (_fitWidthOnNextSwap)
+        {
+            _fitWidthOnNextSwap = false;
+            if (Stage.ActualWidth > 0) ApplyFit(ViewMode.FitWidth);
+            else _pendingFit = true; // stage not laid out yet (startup)
+        }
+    }
+
+    private void PruneCache(OpenDocument doc)
+    {
+        var keep = ViewGeometry.CacheWindow(_page, doc.PageCount);
+        foreach (int key in _pageCache.Keys.Where(k => !keep.Contains(k)).ToList())
+            _pageCache.Remove(key); // frozen bitmaps are GC-released
+    }
+
+    /// <summary>Pre-renders previous and next pages at the current DPI so
+    /// the next slide change is an instant cache swap.</summary>
+    private async Task PrefetchNeighborsAsync(OpenDocument doc, int dpi)
+    {
+        _prefetchCts?.Cancel();
+        _prefetchCts = new CancellationTokenSource();
+        var token = _prefetchCts.Token;
+        int center = _page;
+        foreach (int page in new[] { center + 1, center - 1 })
+        {
+            if (page < 0 || page >= doc.PageCount || _pageCache.ContainsKey(page))
+                continue;
+            try
+            {
+                var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi), token);
+                if (token.IsCancellationRequested || !ReferenceEquals(_cacheDoc, doc) ||
+                    _cacheDpi != dpi || !ReferenceEquals(doc, _doc))
+                    return;
+                _pageCache[page] = image;
+                PruneCache(doc);
+            }
+            catch { return; } // prefetch is best-effort
+        }
+    }
+
+    private void ClearRenderCache()
+    {
+        _renderSeq++;
+        _renderCts?.Cancel();
+        _prefetchCts?.Cancel();
+        _pageCache.Clear();
+        _cacheDoc = null;
+        _pendingEntryDirection = 0;
     }
 
     private readonly ObservableCollection<ThumbItem> _thumbs = new();
@@ -358,7 +498,9 @@ public partial class MainWindow : Window
             TopBar.Visibility = Visibility.Collapsed;
             // Stage grows upward by the top-bar height; compensate so the page
             // stays at the same absolute position, same zoom. No refit, ever.
-            Canvas.ShiftOffset(0, _topBarHeight);
+            // Clamping may apply less (page already flush at top = no blank);
+            // remember the applied amount so exit reverses exactly that.
+            _fullscreenShiftApplied = Canvas.ShiftOffset(0, _topBarHeight);
 
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -376,7 +518,7 @@ public partial class MainWindow : Window
             WindowStyle = _prevStyle;
             ResizeMode = _prevResize;
             TopBar.Visibility = Visibility.Visible;
-            Canvas.ShiftOffset(0, -_topBarHeight);
+            Canvas.ShiftOffset(0, -_fullscreenShiftApplied);
             _fullscreen = false;
 
             if (Canvas.LockMode != MoveLock.Locked)

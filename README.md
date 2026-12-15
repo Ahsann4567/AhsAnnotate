@@ -27,6 +27,10 @@ both sides. AhsAnnotate breaks that limitation:
 - **Neat, clean fullscreen** — the whole screen is just the PDF and a floating
   toolbar at the bottom centre. No app name, no top options, no clutter.
   Perfect for classes, recordings and presentations.
+- **No blank space, no white flash** — scrolling stops exactly flush at
+  the page's top/bottom edges (Fit Width/Fit Page have no blank margin),
+  and slide changes swap instantly from a pre-rendered previous/next
+  cache: no white screen, no transition effect, the slide simply changes.
 - **Ink anchored to the page** — annotations are stored in PDF page
   coordinates, so they stay exactly where you wrote them at any zoom.
 

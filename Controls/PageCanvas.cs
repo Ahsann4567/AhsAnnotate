@@ -21,6 +21,10 @@ public sealed record TransformItem(Stroke Stroke, List<InkPoint> Before, double 
 /// fullscreen, switching tools and changing pages never refit the page, so a
 /// portrait A4 page never shrinks compact on a landscape monitor.
 ///
+/// No blank space: every pan/scroll/zoom path clamps the offset so the
+/// page stops exactly flush with its edges (see ViewGeometry); a page
+/// smaller than the viewport is centred and locked on that axis.
+///
 /// Movement lock: Free (pan anywhere), VerticalOnly (up/down only, never
 /// left/right — the fullscreen default), Locked (page fixed; annotations
 /// can still be moved/resized with the Select tool).
@@ -159,9 +163,18 @@ public sealed class PageCanvas : FrameworkElement
         {
             _inertiaVelocity *= 0.92;
             if (_inertiaVelocity.Length < 12) { _inertiaTimer.Stop(); return; }
-            ApplyPanDelta(_inertiaVelocity.X * 0.016, _inertiaVelocity.Y * 0.016);
+            // Stop dead at the page edge instead of pushing into blank.
+            if (!ApplyPanDelta(_inertiaVelocity.X * 0.016, _inertiaVelocity.Y * 0.016))
+                _inertiaTimer.Stop();
         };
     }
+
+    /// <summary>
+    /// True while a slide change is waiting for its bitmap: the previous
+    /// page stays fully displayed (no white flash, no effect) and drawing
+    /// is paused so ink cannot land on the wrong page.
+    /// </summary>
+    public bool PageSwapPending { get; set; }
 
     public void SetPage(BitmapSource? image, Size pageSizePt, IReadOnlyList<Stroke> strokes)
     {
@@ -170,7 +183,43 @@ public sealed class PageCanvas : FrameworkElement
         Strokes = strokes;
         _liveStroke = null;
         _selected.Clear();
+        PageSwapPending = false;
+        // Keep the user's position, clamped only if the new page would
+        // otherwise reveal blank space beyond its edges.
+        ViewOffset = ClampedOffset(ViewOffset);
         InvalidateVisual();
+    }
+
+    /// <summary>Swap only the bitmap (sharper re-render of the same page):
+    /// strokes, selection and transform are untouched, no flicker.</summary>
+    public void SetPageImage(BitmapSource image)
+    {
+        PageImage = image;
+        PageSwapPending = false;
+        InvalidateVisual();
+    }
+
+    /// <summary>The no-blank clamp for a candidate offset at the current scale.</summary>
+    private Point ClampedOffset(Point offset)
+    {
+        if (PageSizePt.Width <= 0 || ActualWidth <= 0 || ActualHeight <= 0) return offset;
+        var (x, y) = ViewGeometry.ClampOffset(ActualWidth, ActualHeight,
+            PageSizePt.Width, PageSizePt.Height, ViewScale, offset.X, offset.Y,
+            preserveX: LockMode == MoveLock.VerticalOnly);
+        return new Point(x, y);
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        // Window/fullscreen resize never refits or rescales the page; it
+        // only clamps the offset so the resized viewport shows no blank.
+        var clamped = ClampedOffset(ViewOffset);
+        if (clamped != ViewOffset)
+        {
+            ViewOffset = clamped;
+            InvalidateVisual();
+        }
     }
 
     public void SetStrokes(IReadOnlyList<Stroke> strokes)
@@ -186,21 +235,25 @@ public sealed class PageCanvas : FrameworkElement
 
     public void FitWidth()
     {
-        if (PageSizePt.Width <= 0 || ActualWidth <= 0) return;
-        ViewScale = ClampScale((ActualWidth - 24) / PageSizePt.Width);
-        double pageH = PageSizePt.Height * ViewScale;
-        ViewOffset = new Point((ActualWidth - PageSizePt.Width * ViewScale) / 2,
-                               pageH <= ActualHeight - 16 ? (ActualHeight - pageH) / 2 : 12);
+        if (PageSizePt.Width <= 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
+        // Flush: page fills the width exactly, top edge at the screen top
+        // (tall A4) or centred (short page). No margin, no blank.
+        var (scale, x, y) = ViewGeometry.FitWidth(ActualWidth, ActualHeight,
+            PageSizePt.Width, PageSizePt.Height, MinScale, MaxScale);
+        ViewScale = scale;
+        ViewOffset = new Point(x, y);
         NotifyViewChanged();
     }
 
     public void FitPage()
     {
         if (PageSizePt.Width <= 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
-        ViewScale = ClampScale(Math.Min((ActualWidth - 24) / PageSizePt.Width,
-                                        (ActualHeight - 24) / PageSizePt.Height));
-        ViewOffset = new Point((ActualWidth - PageSizePt.Width * ViewScale) / 2,
-                               (ActualHeight - PageSizePt.Height * ViewScale) / 2);
+        // Flush on the limiting axis: no blank above/below when height
+        // limits, centred on the other axis, never distorted.
+        var (scale, x, y) = ViewGeometry.FitPage(ActualWidth, ActualHeight,
+            PageSizePt.Width, PageSizePt.Height, MinScale, MaxScale);
+        ViewScale = scale;
+        ViewOffset = new Point(x, y);
         NotifyViewChanged();
     }
 
@@ -216,6 +269,8 @@ public sealed class PageCanvas : FrameworkElement
                                screenPoint.Y - pagePoint.Y * ViewScale);
         if (LockMode == MoveLock.VerticalOnly)
             ViewOffset = new Point(oldOffsetX, ViewOffset.Y);
+        // Anchored zoom, then clamped into the no-blank range.
+        ViewOffset = ClampedOffset(ViewOffset);
         NotifyViewChanged();
     }
 
@@ -223,20 +278,28 @@ public sealed class PageCanvas : FrameworkElement
         ZoomAt(new Point(ActualWidth / 2, ActualHeight / 2), factor);
 
     /// <summary>Shifts the offset without touching scale (e.g. top-bar collapse compensation).</summary>
-    public void ShiftOffset(double dx, double dy)
+    /// <summary>Returns the dy actually applied after clamping, so the
+    /// caller can reverse exactly that much (fullscreen compensation).</summary>
+    public double ShiftOffset(double dx, double dy)
     {
-        ViewOffset = new Point(ViewOffset.X + dx, ViewOffset.Y + dy);
+        double beforeY = ViewOffset.Y;
+        ViewOffset = ClampedOffset(new Point(ViewOffset.X + dx, ViewOffset.Y + dy));
         InvalidateVisual();
+        return ViewOffset.Y - beforeY;
     }
 
-    /// <summary>Pan honouring the movement lock.</summary>
-    private void ApplyPanDelta(double dx, double dy)
+    /// <summary>Pan honouring the movement lock and the no-blank clamp.
+    /// Returns false when the page edge stopped the movement.</summary>
+    private bool ApplyPanDelta(double dx, double dy)
     {
-        if (LockMode == MoveLock.Locked) return;
+        if (LockMode == MoveLock.Locked) return false;
         if (LockMode == MoveLock.VerticalOnly) dx = 0;
-        if (dx == 0 && dy == 0) return;
-        ViewOffset = new Point(ViewOffset.X + dx, ViewOffset.Y + dy);
+        if (dx == 0 && dy == 0) return false;
+        var next = ClampedOffset(new Point(ViewOffset.X + dx, ViewOffset.Y + dy));
+        if (next == ViewOffset) return false;
+        ViewOffset = next;
         NotifyViewChanged();
+        return true;
     }
 
     private void SetPanFromDrag(Point pos)
@@ -245,7 +308,7 @@ public sealed class PageCanvas : FrameworkElement
         double dy = pos.Y - _downPos.Y;
         if (LockMode == MoveLock.Locked) return;
         if (LockMode == MoveLock.VerticalOnly) dx = 0;
-        ViewOffset = new Point(_downOffset.X + dx, _downOffset.Y + dy);
+        ViewOffset = ClampedOffset(new Point(_downOffset.X + dx, _downOffset.Y + dy));
         NotifyViewChanged();
     }
 
@@ -255,10 +318,11 @@ public sealed class PageCanvas : FrameworkElement
     /// </summary>
     public void SetPageEntryOffset(int direction)
     {
-        double pageH = PageSizePt.Height * ViewScale;
-        if (pageH <= ActualHeight) return; // whole page visible; leave position
-        double y = direction > 0 ? 12 : ActualHeight - pageH - 12;
-        ViewOffset = new Point(ViewOffset.X, y);
+        // Flush: next slide at its exact top, previous at its exact
+        // bottom; a short page stays centred. Zero blank either way.
+        double y = ViewGeometry.PageEntryOffsetY(
+            ActualHeight, PageSizePt.Height, ViewScale, direction);
+        ViewOffset = ClampedOffset(new Point(ViewOffset.X, y));
         NotifyViewChanged();
     }
 
@@ -286,12 +350,20 @@ public sealed class PageCanvas : FrameworkElement
 
         var pageRect = new Rect(ViewOffset.X, ViewOffset.Y,
                                 PageSizePt.Width * ViewScale, PageSizePt.Height * ViewScale);
-        var shadow = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0));
-        dc.DrawRoundedRectangle(shadow, null,
-            new Rect(pageRect.X + 3, pageRect.Y + 8, pageRect.Width, pageRect.Height), 3, 3);
-        dc.DrawRectangle(Brushes.White, null, pageRect);
         if (PageImage != null)
+        {
+            var shadow = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0));
+            dc.DrawRoundedRectangle(shadow, null,
+                new Rect(pageRect.X + 3, pageRect.Y + 8, pageRect.Width, pageRect.Height), 3, 3);
             dc.DrawImage(PageImage, pageRect);
+        }
+        else
+        {
+            // No bitmap yet (first open / failed render): dark placeholder
+            // matching the stage theme — never a white screen.
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(11, 18, 32)),
+                new Pen(new SolidColorBrush(Color.FromRgb(30, 41, 59)), 1), pageRect);
+        }
 
         dc.PushTransform(new TranslateTransform(ViewOffset.X, ViewOffset.Y));
         dc.PushTransform(new ScaleTransform(ViewScale, ViewScale));
@@ -552,6 +624,16 @@ public sealed class PageCanvas : FrameworkElement
         _pointerMoved = false;
         _altAtDown = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         _snapToRuler = false;
+
+        // Slide bitmap still loading: previous page is on screen, so ink
+        // tools pause briefly (pan/zoom still work) — no wrong-page ink.
+        if (PageSwapPending && Tool is ToolKind.Pen or ToolKind.Highlighter
+                or ToolKind.Shapes or ToolKind.Eraser or ToolKind.Select)
+        {
+            _drag = DragMode.None;
+            e.Handled = true;
+            return;
+        }
 
         // Overlay handles win over tools (but not over the laser).
         if (Tool != ToolKind.Laser && NearRulerRotateHandle(pos))
@@ -872,10 +954,11 @@ public sealed class PageCanvas : FrameworkElement
             else
             {
                 // Tall page (e.g. portrait A4 at Fit Width): wheel scrolls
-                // through the page first; only at the top/bottom edge does
-                // the next notch change the slide.
-                double maxY = 12;                              // top edge (Fit Width margin)
-                double minY = ActualHeight - pageH - 12;       // bottom edge
+                // through the page first, stopping exactly flush at the
+                // top/bottom edge (zero blank); only the next notch at
+                // the edge changes the slide.
+                double maxY = 0;                               // top edge flush
+                double minY = ActualHeight - pageH;            // bottom edge flush
                 if (e.Delta < 0 && ViewOffset.Y <= minY + 0.5)
                 {
                     RequestWheelPageChange(1);
@@ -886,14 +969,8 @@ public sealed class PageCanvas : FrameworkElement
                 }
                 else
                 {
-                    double newY = e.Delta < 0
-                        ? Math.Max(ViewOffset.Y + e.Delta, minY)
-                        : Math.Min(ViewOffset.Y + e.Delta, maxY);
-                    // If the user dragged beyond an edge, wheel back towards
-                    // the page without snapping.
-                    if ((e.Delta < 0 && ViewOffset.Y > maxY) || (e.Delta > 0 && ViewOffset.Y < minY))
-                        newY = ViewOffset.Y + e.Delta;
-                    ViewOffset = new Point(ViewOffset.X, newY);
+                    double newY = Math.Clamp(ViewOffset.Y + e.Delta, minY, maxY);
+                    ViewOffset = ClampedOffset(new Point(ViewOffset.X, newY));
                     NotifyViewChanged();
                 }
             }
