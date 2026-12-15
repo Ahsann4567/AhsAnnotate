@@ -64,10 +64,56 @@ public partial class MainWindow : Window
 
     private readonly string? _initialFile;
 
+    /// <summary>
+    /// Belt-and-braces after InitializeComponent: if the generated Connect()
+    /// ever leaves a named field null (stale BAML / namescope mismatch —
+    /// the v0.2.4 startup crash), resolve it from the namescope instead of
+    /// crashing on first use.
+    /// </summary>
+    private void EnsureNamedElements()
+    {
+        PenPop ??= FindName("PenPop") as Border;
+        EraserPop ??= FindName("EraserPop") as Border;
+        ShapesPop ??= FindName("ShapesPop") as Border;
+        RadialCanvas ??= FindName("RadialCanvas") as System.Windows.Controls.Canvas;
+        Canvas ??= FindName("Canvas") as Controls.PageCanvas;
+        Stage ??= FindName("Stage") as Grid;
+        Toolbar ??= FindName("Toolbar") as Border;
+        Grip ??= FindName("Grip") as Border;
+        PointerBtn ??= FindName("PointerBtn") as Button;
+        PenBtn ??= FindName("PenBtn") as Button;
+        HighlighterBtn ??= FindName("HighlighterBtn") as Button;
+        EraserBtn ??= FindName("EraserBtn") as Button;
+        SelectBtn ??= FindName("SelectBtn") as Button;
+        ShapesBtn ??= FindName("ShapesBtn") as Button;
+        LaserBtn ??= FindName("LaserBtn") as Button;
+        RulerBtn ??= FindName("RulerBtn") as Button;
+        ProtractorBtn ??= FindName("ProtractorBtn") as Button;
+        LockBtn ??= FindName("LockBtn") as Button;
+        LockIcon ??= FindName("LockIcon") as System.Windows.Shapes.Path;
+        FitWidthBtn ??= FindName("FitWidthBtn") as Button;
+        FitPageBtn ??= FindName("FitPageBtn") as Button;
+        FreeZoomBtn ??= FindName("FreeZoomBtn") as Button;
+        UndoBtn ??= FindName("UndoBtn") as Button;
+        RedoBtn ??= FindName("RedoBtn") as Button;
+        ZoomLabel ??= FindName("ZoomLabel") as TextBlock;
+        ColorPanel ??= FindName("ColorPanel") as StackPanel;
+        PopColorPanel ??= FindName("PopColorPanel") as WrapPanel;
+        PenTypePanel ??= FindName("PenTypePanel") as System.Windows.Controls.Primitives.UniformGrid;
+        ShapePanel ??= FindName("ShapePanel") as System.Windows.Controls.Primitives.UniformGrid;
+        ThicknessPanel ??= FindName("ThicknessPanel") as StackPanel;
+        ThickSlider ??= FindName("ThickSlider") as Slider;
+        ThickValue ??= FindName("ThickValue") as TextBlock;
+        ThumbsPanel ??= FindName("ThumbsPanel") as Border;
+        LibraryPanel ??= FindName("LibraryPanel") as Border;
+        GoToOverlay ??= FindName("GoToOverlay") as Border;
+    }
+
     public MainWindow(string? initialFile)
     {
         _initialFile = initialFile;
         InitializeComponent();
+        EnsureNamedElements();
 
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
         _renderTimer.Tick += (_, _) => { _renderTimer.Stop(); _ = RenderCurrentPageAsync(); };
@@ -86,9 +132,11 @@ public partial class MainWindow : Window
         UpdateUndoButtons();
         UpdateLockButton();
 
+        if (Canvas != null)
+        {
         Canvas.ViewChanged += (_, _) =>
         {
-            ZoomLabel.Text = Canvas.ZoomPercent + "%";
+            if (ZoomLabel != null) ZoomLabel.Text = Canvas.ZoomPercent + "%";
             if (!_applyingFit && _doc != null)
             {
                 _mode = ViewMode.Free;
@@ -127,8 +175,9 @@ public partial class MainWindow : Window
             GoToPage(target, direction);
         };
         Canvas.RadialMenuRequested += ShowRadialMenu;
+        }
 
-        Stage.SizeChanged += (_, _) =>
+        if (Stage != null) Stage.SizeChanged += (_, _) =>
         {
             if (_pendingFit && Stage.ActualWidth > 0)
             {
@@ -448,8 +497,9 @@ public partial class MainWindow : Window
         SetSeg(FreeZoomBtn, _mode == ViewMode.Free);
     }
 
-    private static void SetSeg(Button button, bool active)
+    private static void SetSeg(Button? button, bool active)
     {
+        if (button == null) return;
         button.Background = active
             ? (Brush)Application.Current.Resources["AccentBrush"]
             : Brushes.Transparent;
@@ -480,6 +530,7 @@ public partial class MainWindow : Window
 
     private void UpdateLockButton()
     {
+        if (Canvas == null) return;
         var (icon, tip) = Canvas.LockMode switch
         {
             MoveLock.VerticalOnly => ("IconVertical",
@@ -489,8 +540,8 @@ public partial class MainWindow : Window
             _ => ("IconUnlock",
                 "Movement: Free — click for Vertical only (K)")
         };
-        LockIcon.Data = (Geometry)Application.Current.Resources[icon];
-        LockBtn.ToolTip = tip;
+        if (LockIcon != null) LockIcon.Data = (Geometry)Application.Current.Resources[icon];
+        if (LockBtn != null) LockBtn.ToolTip = tip;
         SetToolButtonActive(LockBtn, Canvas.LockMode != MoveLock.Free);
     }
 
@@ -737,8 +788,8 @@ public partial class MainWindow : Window
 
     private void UpdateUndoButtons()
     {
-        UndoBtn.IsEnabled = _undo.Count > 0;
-        RedoBtn.IsEnabled = _redo.Count > 0;
+        if (UndoBtn != null) UndoBtn.IsEnabled = _undo.Count > 0;
+        if (RedoBtn != null) RedoBtn.IsEnabled = _redo.Count > 0;
     }
 
     private void ScheduleAutosave()
@@ -813,20 +864,20 @@ public partial class MainWindow : Window
             case Key.Subtract: Canvas.ZoomCenter(0.8); break;
             case Key.F11: ToggleFullscreen(); break;
             case Key.Escape:
-                if (RadialCanvas.Visibility == Visibility.Visible ||
-                    PenPop.Visibility == Visibility.Visible ||
-                    EraserPop.Visibility == Visibility.Visible ||
-                    ShapesPop.Visibility == Visibility.Visible ||
-                    ThumbsPanel.Visibility == Visibility.Visible ||
-                    LibraryPanel.Visibility == Visibility.Visible ||
-                    GoToOverlay.Visibility == Visibility.Visible)
+                if (RadialCanvas?.Visibility == Visibility.Visible ||
+                    PenPop?.Visibility == Visibility.Visible ||
+                    EraserPop?.Visibility == Visibility.Visible ||
+                    ShapesPop?.Visibility == Visibility.Visible ||
+                    ThumbsPanel?.Visibility == Visibility.Visible ||
+                    LibraryPanel?.Visibility == Visibility.Visible ||
+                    GoToOverlay?.Visibility == Visibility.Visible)
                 {
                     ClosePopovers();
-                    ThumbsPanel.Visibility = Visibility.Collapsed;
-                    LibraryPanel.Visibility = Visibility.Collapsed;
-                    GoToOverlay.Visibility = Visibility.Collapsed;
+                    if (ThumbsPanel != null) ThumbsPanel.Visibility = Visibility.Collapsed;
+                    if (LibraryPanel != null) LibraryPanel.Visibility = Visibility.Collapsed;
+                    if (GoToOverlay != null) GoToOverlay.Visibility = Visibility.Collapsed;
                 }
-                else if (Canvas.HasSelection) Canvas.ClearSelection();
+                else if (Canvas?.HasSelection == true) Canvas.ClearSelection();
                 else if (_fullscreen) ToggleFullscreen();
                 break;
             default: return;
