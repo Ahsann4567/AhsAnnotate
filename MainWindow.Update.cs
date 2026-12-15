@@ -32,19 +32,33 @@ public partial class MainWindow
         // offline or any failure simply shows nothing.
         _ = Task.Run(async () =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(4));
-            var result = await UpdateService.CheckAsync();
-            if (result.Status != UpdateCheckStatus.UpdateAvailable || result.Info == null) return;
-            var dismissed = UpdateService.LoadDismissedVersion(UpdateService.AppDataDir);
-            if (!UpdateService.ShouldShowBanner(result.Info, UpdateService.CurrentVersion, dismissed))
-                return;
-            await Dispatcher.InvokeAsync(() => ShowUpdateBanner(result.Info));
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(4));
+                if (_closing) return;
+                var result = await UpdateService.CheckAsync();
+                if (_closing || result.Status != UpdateCheckStatus.UpdateAvailable ||
+                    result.Info == null) return;
+                var dismissed = UpdateService.LoadDismissedVersion(UpdateService.AppDataDir);
+                if (!UpdateService.ShouldShowBanner(result.Info, UpdateService.CurrentVersion, dismissed))
+                    return;
+                var info = result.Info;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_closing) ShowUpdateBanner(info);
+                });
+            }
+            catch (Exception ex)
+            {
+                // Silent for the user, but never invisible to us.
+                ErrorLog.Append(ex, "AutoUpdateCheck");
+            }
         });
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
-        if (_updateCheckRunning) return;
+        if (_updateCheckRunning || _closing) return;
         _updateCheckRunning = true;
         CheckUpdatesBtn.IsEnabled = false;
         try
@@ -78,17 +92,26 @@ public partial class MainWindow
                     break;
             }
         }
+        catch (Exception ex)
+        {
+            ErrorLog.Append(ex, "ManualUpdateCheck");
+            if (!_closing)
+                MessageBox.Show(this,
+                    "Could not check for updates.\n\n" + ex.Message,
+                    "AhsAnnotate update", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         finally
         {
             _updateCheckRunning = false;
-            CheckUpdatesBtn.IsEnabled = true;
+            if (!_closing && CheckUpdatesBtn != null) CheckUpdatesBtn.IsEnabled = true;
         }
     }
 
     // ----- Banner states -----
 
-    private void ShowUpdateBanner(UpdateInfo info)
+    private void ShowUpdateBanner(UpdateInfo? info)
     {
+        if (info == null || _closing) return;
         _pendingUpdate = info;
         _downloadedUpdatePath = null;
         UpdateBannerText.Text =
@@ -130,7 +153,7 @@ public partial class MainWindow
 
     private async void UpdateNow_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingUpdate == null) return;
+        if (_pendingUpdate == null || _closing) return;
 
         if (_downloadedUpdatePath != null)
         {
@@ -139,7 +162,9 @@ public partial class MainWindow
         }
 
         var info = _pendingUpdate;
+        _downloadCts?.Cancel();
         _downloadCts = new CancellationTokenSource();
+        var cts = _downloadCts;
         UpdateNowBtn.Visibility = Visibility.Collapsed;
         UpdateLaterBtn.Visibility = Visibility.Collapsed;
         UpdateCancelBtn.Visibility = Visibility.Visible;
@@ -150,11 +175,13 @@ public partial class MainWindow
         {
             var progress = new Progress<int>(pct =>
             {
+                if (_closing) return;
                 UpdateProgress.Value = pct;
                 UpdateBannerText.Text = $"Downloading v{info.Version}... {pct}%";
             });
             _downloadedUpdatePath = await UpdateService.DownloadAsync(
-                info, UpdateService.UpdatesDir, progress, _downloadCts.Token);
+                info, UpdateService.UpdatesDir, progress, cts.Token);
+            if (_closing) return;
 
             UpdateProgress.Visibility = Visibility.Collapsed;
             UpdateCancelBtn.Visibility = Visibility.Collapsed;
@@ -166,10 +193,12 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            ShowUpdateBanner(info); // back to "Update now" state
+            if (!_closing) ShowUpdateBanner(info); // back to "Update now" state
         }
         catch (Exception ex)
         {
+            ErrorLog.Append(ex, "UpdateDownload");
+            if (_closing) return;
             UpdateProgress.Visibility = Visibility.Collapsed;
             UpdateCancelBtn.Visibility = Visibility.Collapsed;
             UpdateBannerText.Text = "Update download failed: " + ex.Message;
@@ -179,61 +208,128 @@ public partial class MainWindow
         }
         finally
         {
-            _downloadCts?.Dispose();
-            _downloadCts = null;
+            if (ReferenceEquals(_downloadCts, cts)) _downloadCts = null;
+            cts.Dispose();
         }
     }
 
     // ----- Replace + relaunch -----
 
+    /// <summary>
+    /// Restart-to-update, bulletproofed after the v0.2.2 → v0.2.3 crash:
+    /// every step is guarded and logged; any failure shows a clear message
+    /// with the manual-download fallback instead of the generic crash
+    /// dialog, and the app keeps running with annotations autosaved.
+    /// </summary>
     private void RestartForUpdate()
     {
-        if (_pendingUpdate == null || _downloadedUpdatePath == null) return;
-        string? exePath = Environment.ProcessPath;
+        var info = _pendingUpdate;
+        string? downloaded = _downloadedUpdatePath;
+        if (info == null || downloaded == null || _closing) return;
 
-        if (exePath == null || !exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-            !IsDirectoryWritable(Path.GetDirectoryName(exePath)))
-        {
-            // E.g. installed under Program Files without admin rights.
-            var answer = MessageBox.Show(this,
-                "AhsAnnotate cannot replace its own file here (the folder is not writable).\n\n" +
-                $"The downloaded update is saved at:\n{_downloadedUpdatePath}\n\n" +
-                "You can close AhsAnnotate and replace the exe manually, or open the " +
-                "GitHub release page to download it.\n\nOpen the release page?",
-                "AhsAnnotate update", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (answer == MessageBoxResult.Yes)
-                OpenInBrowser(_pendingUpdate.ReleasePageUrl);
-            return;
-        }
-
+        string step = "checking the downloaded file";
         try
         {
+            if (!File.Exists(downloaded) || !UpdateService.IsMzFile(downloaded))
+            {
+                // Downloaded file vanished/corrupt (cleaner/antivirus):
+                // offer re-download instead of failing in the helper.
+                _downloadedUpdatePath = null;
+                ShowUpdateBanner(info);
+                return;
+            }
+
+            step = "checking the app folder";
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exePath) ||
+                !exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                !IsDirectoryWritable(Path.GetDirectoryName(exePath)))
+            {
+                // E.g. installed under Program Files without admin rights.
+                ShowUpdateFallback(info, downloaded,
+                    "AhsAnnotate cannot replace its own file here (the folder is not writable).");
+                return;
+            }
+
+            step = "autosaving annotations";
+            try { SaveCurrentSync(); }
+            catch (Exception ex) { ErrorLog.Append(ex, "RestartForUpdate:autosave"); }
+
+            step = "saving the session";
+            try { SaveSession(cleanShutdown: true); }
+            catch (Exception ex) { ErrorLog.Append(ex, "RestartForUpdate:session"); }
+
+            step = "writing the update helper";
             Directory.CreateDirectory(UpdateService.UpdatesDir);
             string scriptPath = Path.Combine(UpdateService.UpdatesDir, "apply-update.ps1");
             string? relaunchArg = _activeEntry?.Path ?? _initialFile;
+            if (!string.IsNullOrEmpty(relaunchArg) && !File.Exists(relaunchArg))
+                relaunchArg = null;
             File.WriteAllText(scriptPath, UpdateService.BuildHelperScript(
-                Environment.ProcessId, exePath, _downloadedUpdatePath, relaunchArg));
+                Environment.ProcessId, exePath, downloaded, relaunchArg));
+            if (!File.Exists(scriptPath))
+                throw new IOException("Update helper script was not written.");
 
-            // Autosave + clean session shutdown first: no crash-recovery
-            // prompt after the update restart.
-            SaveCurrentSync();
-            SaveSession(cleanShutdown: true);
-
-            Process.Start(new ProcessStartInfo
+            step = "starting the update helper";
+            var helper = Process.Start(new ProcessStartInfo
             {
                 FileName = "powershell.exe",
                 Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             });
-            Application.Current.Shutdown();
+            if (helper == null)
+                throw new InvalidOperationException("Update helper process did not start.");
+
+            step = "closing for the update";
+            // Stop every timer/continuation before shutdown so nothing can
+            // touch UI (or throw) while the window is going away.
+            _closing = true;
+            try
+            {
+                _renderTimer.Stop();
+                _autosaveTimer.Stop();
+                _sessionTimer?.Stop();
+                _renderCts?.Cancel();
+                _prefetchCts?.Cancel();
+                _thumbCts?.Cancel();
+                _downloadCts?.Cancel();
+            }
+            catch (Exception ex) { ErrorLog.Append(ex, "RestartForUpdate:stop-timers"); }
+
+            var app = Application.Current;
+            if (app != null) app.Shutdown();
+            else Close();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this,
-                "Could not start the update.\n\n" + ex.Message +
-                $"\n\nThe downloaded update is saved at:\n{_downloadedUpdatePath}",
-                "AhsAnnotate update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ErrorLog.Append(ex, "RestartForUpdate:" + step);
+            _closing = false; // app is still running; keep it fully usable
+            ShowUpdateFallback(info, downloaded,
+                $"Update could not restart (failed while {step}).\n\n{ex.Message}");
+        }
+    }
+
+    /// <summary>Clear manual fallback: where the downloaded exe is, how to
+    /// apply it by hand, and a button to the GitHub release page.</summary>
+    private void ShowUpdateFallback(UpdateInfo info, string downloaded, string reason)
+    {
+        try
+        {
+            var answer = MessageBox.Show(this,
+                reason + "\n\n" +
+                "Your annotations are autosaved. To update manually:\n" +
+                "1. Close AhsAnnotate.\n" +
+                $"2. Replace the old AhsAnnotate.exe with this downloaded file:\n{downloaded}\n" +
+                "3. Open AhsAnnotate again.\n\n" +
+                "Or download the latest version from GitHub.\n\nOpen the release page?",
+                "AhsAnnotate update", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer == MessageBoxResult.Yes)
+                OpenInBrowser(info.ReleasePageUrl);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Append(ex, "ShowUpdateFallback");
         }
     }
 
@@ -250,8 +346,9 @@ public partial class MainWindow
         catch { return false; }
     }
 
-    private static void OpenInBrowser(string url)
+    private static void OpenInBrowser(string? url)
     {
+        if (string.IsNullOrWhiteSpace(url)) url = UpdateService.ReleasesPageUrl;
         try
         {
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });

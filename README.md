@@ -125,10 +125,24 @@ Created by **AhsAn (Ahsanul Haque)**.
 
 ## Download
 
-Grab the latest `AhsAnnotate.exe` from the
-[Releases](https://github.com/Ahsann4567/AhsAnnotate/releases) page — a single
-self-contained file, no installer and no .NET runtime needed. Windows 10/11
-(64-bit).
+Two ways to get AhsAnnotate from the
+[Releases](https://github.com/Ahsann4567/AhsAnnotate/releases) page.
+Windows 10/11 (64-bit); neither needs a .NET runtime install.
+
+### Install (recommended)
+
+Download **`AhsAnnotate-Setup.exe`** and run it. It installs just for your
+user account (no admin password) into
+`%LocalAppData%\Programs\AhsAnnotate`, adds a Start Menu shortcut, and can
+add a Desktop shortcut and a PDF right-click "Open with" entry (your
+default PDF app is not changed). Uninstall any time from Windows Settings.
+In-app updates keep working because the install folder is writable.
+
+### Portable
+
+Download **`AhsAnnotate.exe`** — a single self-contained file. Put it
+anywhere and run it; no installation. On first run it offers to create a
+Desktop shortcut and the PDF "Open with" entry.
 
 ## Updating
 
@@ -146,6 +160,10 @@ place (the old one is kept as `.old` until the swap succeeds), and
 AhsAnnotate relaunches with your file. If the exe lives somewhere not
 writable (e.g. Program Files), the app says so, keeps the downloaded file,
 and offers to open the release page instead.
+
+If anything ever goes wrong, details are written to
+`%AppData%\AhsAnnotate\error.log` (with the app version and stack trace),
+so a bug report can include that file.
 
 ## Build from source
 

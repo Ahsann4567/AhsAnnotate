@@ -16,8 +16,17 @@ public static class ShellIntegration
     public static string ExePath =>
         Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AhsAnnotate.exe");
 
-    public static string DesktopDir =>
-        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    public static string DesktopDir
+    {
+        get
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (!string.IsNullOrEmpty(dir)) return dir;
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return string.IsNullOrEmpty(profile) ? AppContext.BaseDirectory
+                                                 : Path.Combine(profile, "Desktop");
+        }
+    }
 
     public static string ShortcutPath => ShellLogic.ShortcutPath(DesktopDir);
 
@@ -33,10 +42,12 @@ public static class ShellIntegration
         string exe = ExePath;
         var shellType = Type.GetTypeFromProgID("WScript.Shell")
             ?? throw new InvalidOperationException("WScript.Shell is not available.");
-        object shell = Activator.CreateInstance(shellType)!;
+        object shell = Activator.CreateInstance(shellType)
+            ?? throw new InvalidOperationException("WScript.Shell could not be created.");
         try
         {
-            object link = Invoke(shell, "CreateShortcut", ShortcutPath)!;
+            object link = Invoke(shell, "CreateShortcut", ShortcutPath)
+                ?? throw new InvalidOperationException("Shortcut object could not be created.");
             try
             {
                 Set(link, "TargetPath", exe);
@@ -45,9 +56,9 @@ public static class ShellIntegration
                 Set(link, "Description", "AhsAnnotate — Your page. Your zoom. Your ink.");
                 Invoke(link, "Save");
             }
-            finally { Marshal.FinalReleaseComObject(link); }
+            finally { try { Marshal.FinalReleaseComObject(link); } catch { /* COM cleanup */ } }
         }
-        finally { Marshal.FinalReleaseComObject(shell); }
+        finally { try { Marshal.FinalReleaseComObject(shell); } catch { /* COM cleanup */ } }
     }
 
     /// <summary>
@@ -59,14 +70,17 @@ public static class ShellIntegration
     public static void RegisterPdfOpenWith()
     {
         string exe = ExePath;
-        using (var progId = Registry.CurrentUser.CreateSubKey(ShellLogic.ProgIdKey))
-            progId.SetValue("", ShellLogic.ProgIdDescription);
-        using (var icon = Registry.CurrentUser.CreateSubKey(ShellLogic.ProgIdIconKey))
-            icon.SetValue("", ShellLogic.DefaultIcon(exe));
-        using (var command = Registry.CurrentUser.CreateSubKey(ShellLogic.ProgIdCommandKey))
-            command.SetValue("", ShellLogic.OpenCommand(exe));
-        using (var openWith = Registry.CurrentUser.CreateSubKey(ShellLogic.PdfOpenWithKey))
-            openWith.SetValue(ShellLogic.ProgId, "");
+        void SetKey(string keyPath, string name, string value)
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(keyPath)
+                ?? throw new InvalidOperationException(
+                    "Registry key could not be created: " + keyPath);
+            key.SetValue(name, value);
+        }
+        SetKey(ShellLogic.ProgIdKey, "", ShellLogic.ProgIdDescription);
+        SetKey(ShellLogic.ProgIdIconKey, "", ShellLogic.DefaultIcon(exe));
+        SetKey(ShellLogic.ProgIdCommandKey, "", ShellLogic.OpenCommand(exe));
+        SetKey(ShellLogic.PdfOpenWithKey, ShellLogic.ProgId, "");
 
         // Tell Explorer the association list changed so "Open with"
         // picks it up without a sign-out.

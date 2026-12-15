@@ -1,0 +1,54 @@
+using System.IO;
+using System.Text;
+
+namespace AhsAnnotate.Services;
+
+/// <summary>
+/// Append-only crash log at %AppData%/AhsAnnotate/error.log so any future
+/// failure is diagnosable (full exception + stack trace + app version)
+/// instead of only a message in a dialog. Bounded: when the file grows
+/// past the cap, only the most recent half is kept. Never throws.
+/// </summary>
+public static class ErrorLog
+{
+    public const long MaxBytes = 512 * 1024;
+
+    public static string LogPath => Path.Combine(AnnotationStore.AppDataDir, "error.log");
+
+    /// <summary>Pure formatting (unit-tested).</summary>
+    public static string Format(Exception? ex, string? context, DateTimeOffset when, string version)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("-----");
+        sb.AppendLine($"{when:yyyy-MM-dd HH:mm:ss zzz}  AhsAnnotate v{version}" +
+                      (string.IsNullOrEmpty(context) ? "" : $"  [{context}]"));
+        sb.AppendLine(ex?.ToString() ?? "(no exception object)");
+        return sb.ToString();
+    }
+
+    /// <summary>Keeps only the tail of an over-long log (unit-tested).</summary>
+    public static string TrimToTail(string text, int maxChars)
+    {
+        if (text.Length <= maxChars) return text;
+        int start = text.Length - maxChars;
+        int nl = text.IndexOf('\n', start);
+        return nl >= 0 && nl + 1 < text.Length ? text[(nl + 1)..] : text[start..];
+    }
+
+    public static void Append(Exception? ex, string? context = null)
+    {
+        try
+        {
+            Directory.CreateDirectory(AnnotationStore.AppDataDir);
+            string entry = Format(ex, context, DateTimeOffset.Now,
+                                  UpdateService.CurrentVersion.ToString());
+            if (File.Exists(LogPath) && new FileInfo(LogPath).Length > MaxBytes)
+            {
+                string kept = TrimToTail(File.ReadAllText(LogPath), (int)(MaxBytes / 2));
+                File.WriteAllText(LogPath, kept);
+            }
+            File.AppendAllText(LogPath, entry);
+        }
+        catch { /* logging must never crash the app */ }
+    }
+}

@@ -85,7 +85,7 @@
                     </Border>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.2.3" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.2.4" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 

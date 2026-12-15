@@ -54,7 +54,7 @@ public static class AnnotationStore
             {
                 if (!File.Exists(candidate)) continue;
                 var doc = JsonSerializer.Deserialize<AnnotationDocument>(File.ReadAllText(candidate), JsonOptions);
-                if (doc?.Strokes != null) return doc.Strokes;
+                if (doc?.Strokes != null) return Sanitize(doc.Strokes);
             }
             catch
             {
@@ -63,6 +63,24 @@ public static class AnnotationStore
         }
         // A corrupt autosave must never block opening the document.
         return new List<Stroke>();
+    }
+
+    /// <summary>
+    /// Drops null strokes/points and repairs null fields from hand-edited
+    /// or partially-written JSON, so rendering can never null-reference.
+    /// </summary>
+    public static List<Stroke> Sanitize(IEnumerable<Stroke?>? strokes)
+    {
+        var clean = new List<Stroke>();
+        if (strokes == null) return clean;
+        foreach (var s in strokes)
+        {
+            if (s == null) continue;
+            s.Color = string.IsNullOrWhiteSpace(s.Color) ? "#FFDC2626" : s.Color;
+            s.Points = (s.Points ?? new List<InkPoint>()).Where(p => p != null).ToList();
+            clean.Add(s);
+        }
+        return clean;
     }
 
     /// <summary>
@@ -99,7 +117,7 @@ public static class AnnotationStore
             var doc = new AnnotationDocument
             {
                 SourcePath = Path.GetFullPath(sourcePath),
-                Strokes = strokes.ToList()
+                Strokes = Sanitize(strokes)
             };
             string file = PathFor(annotationsDir, sourcePath);
             string tmp = file + ".tmp";

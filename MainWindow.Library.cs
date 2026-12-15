@@ -74,10 +74,25 @@ public partial class MainWindow
 
     private async Task StartupAsync(string? initialFile)
     {
+        try
+        {
+            await StartupCoreAsync(initialFile);
+        }
+        catch (Exception ex)
+        {
+            // Startup must never die on a bad session journal or file:
+            // log it and continue to the start screen.
+            ErrorLog.Append(ex, "StartupAsync");
+        }
+    }
+
+    private async Task StartupCoreAsync(string? initialFile)
+    {
         var previous = SessionStore.Load();
         if (SessionStore.NeedsRecovery(previous))
         {
-            int count = previous!.Entries.Count(e => File.Exists(e.Path));
+            int count = (previous?.Entries ?? new List<SessionEntry>())
+                .Count(e => e != null && File.Exists(e.Path));
             var answer = MessageBox.Show(this,
                 $"AhsAnnotate did not close properly last time (crash or power cut).\n" +
                 $"Restore the previous library ({count} file(s)) with annotations?\n\n" +
@@ -85,12 +100,13 @@ public partial class MainWindow
                 "Recover session", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Yes)
             {
-                foreach (var e in previous.Entries.Where(e => File.Exists(e.Path)))
+                foreach (var e in (previous?.Entries ?? new List<SessionEntry>())
+                             .Where(e => e != null && File.Exists(e.Path)))
                     _library.Add(new LibraryEntry { Path = e.Path, Page = e.Page, Visited = true });
                 UpdateLibraryTitle();
                 RefreshBadgesAsync();
                 var active = _library.FirstOrDefault(e =>
-                    string.Equals(e.Path, previous.ActivePath, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(e.Path, previous?.ActivePath, StringComparison.OrdinalIgnoreCase))
                     ?? _library.FirstOrDefault();
                 if (active != null) await ActivateEntryAsync(active);
             }
@@ -124,26 +140,30 @@ public partial class MainWindow
     /// <summary>Final autosave + session write; called on close and on unhandled exceptions.</summary>
     public void EmergencySave()
     {
-        SaveCurrentSync();
-        SaveSession(cleanShutdown: false);
+        try { SaveCurrentSync(); }
+        catch (Exception ex) { ErrorLog.Append(ex, "EmergencySave:autosave"); }
+        try { SaveSession(cleanShutdown: false); }
+        catch (Exception ex) { ErrorLog.Append(ex, "EmergencySave:session"); }
     }
 
     private void SaveCurrentSync()
     {
-        if (_doc == null) return;
-        AnnotationStore.Save(_doc.SourcePath, _strokes);
+        if (_doc == null || string.IsNullOrEmpty(_doc.SourcePath)) return;
+        AnnotationStore.Save(_doc.SourcePath, _strokes ?? new List<Models.Stroke>());
         if (_activeEntry != null)
         {
             _activeEntry.Page = _page;
-            _activeEntry.HasAnnotations = _strokes.Count > 0;
+            _activeEntry.HasAnnotations = (_strokes?.Count ?? 0) > 0;
         }
     }
 
     // ----- Import -----
 
-    private async Task AddPathsAsync(IEnumerable<string> paths, bool recursiveFolders, bool activate)
+    private async Task AddPathsAsync(IEnumerable<string>? paths, bool recursiveFolders, bool activate)
     {
-        var pathList = paths.ToList();
+        var pathList = (paths ?? Enumerable.Empty<string>())
+            .Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (pathList.Count == 0) return;
         var existing = _library.Select(e => e.Path).ToList();
         SetBusy(true, "Importing...");
         List<string> newFiles;
@@ -216,8 +236,9 @@ public partial class MainWindow
 
     // ----- Switching documents -----
 
-    private async Task ActivateEntryAsync(LibraryEntry entry)
+    private async Task ActivateEntryAsync(LibraryEntry? entry)
     {
+        if (entry == null || string.IsNullOrWhiteSpace(entry.Path) || _closing) return;
         if (ReferenceEquals(entry, _activeEntry) && _doc != null) return;
         SaveCurrentSync(); // never lose the outgoing document's ink
 
@@ -276,8 +297,10 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Could not open this file.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ErrorLog.Append(ex, "ActivateEntryAsync");
+            if (!_closing)
+                MessageBox.Show(this, "Could not open this file.\n\n" + ex.Message,
+                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }
     }
@@ -319,6 +342,7 @@ public partial class MainWindow
         bool wasActive = ReferenceEquals(entry, _activeEntry);
         if (wasActive) SaveCurrentSync();
         _library.Remove(entry);
+        if (wasActive) _page = 0;
         UpdateLibraryTitle();
         SaveSession();
 
@@ -355,7 +379,11 @@ public partial class MainWindow
         if (_fullscreen) ToggleFullscreen(); // start screen is a windowed view
         SaveCurrentSync(); // ink is safe before the view goes away
         _autosaveTimer.Stop();
+        _renderTimer.Stop();
+        _renderCts?.Cancel();
+        _prefetchCts?.Cancel();
         _activeEntry = null;
+        _page = 0;
         _doc = null;
         _strokes = new List<Models.Stroke>();
         _undo.Clear();

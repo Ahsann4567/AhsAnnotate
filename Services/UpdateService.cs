@@ -118,8 +118,10 @@ public static class UpdateService
     /// newer than <paramref name="current"/> count as an update; a newer
     /// release without a trusted AhsAnnotate.exe asset reports NoAsset.
     /// </summary>
-    public static UpdateCheckResult ParseRelease(string json, AppVersion current)
+    public static UpdateCheckResult ParseRelease(string? json, AppVersion? current)
     {
+        if (string.IsNullOrWhiteSpace(json) || current == null)
+            return new(UpdateCheckStatus.Failed);
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -165,7 +167,8 @@ public static class UpdateService
     /// Banner shows for a newer version unless the user already dismissed
     /// that exact version (or a newer one); a still-newer release nags again.
     /// </summary>
-    public static bool ShouldShowBanner(UpdateInfo info, AppVersion current, AppVersion? dismissed) =>
+    public static bool ShouldShowBanner(UpdateInfo? info, AppVersion? current, AppVersion? dismissed) =>
+        info?.Version != null && current != null &&
         info.Version.CompareTo(current) > 0 &&
         (dismissed == null || info.Version.CompareTo(dismissed) > 0);
 
@@ -173,8 +176,9 @@ public static class UpdateService
 
     private sealed class UpdateState { public string? DismissedVersion { get; set; } }
 
-    public static AppVersion? LoadDismissedVersion(string appDataDir)
+    public static AppVersion? LoadDismissedVersion(string? appDataDir)
     {
+        if (string.IsNullOrEmpty(appDataDir)) return null;
         try
         {
             string file = Path.Combine(appDataDir, "update-state.json");
@@ -185,8 +189,9 @@ public static class UpdateService
         catch { return null; }
     }
 
-    public static void SaveDismissedVersion(string appDataDir, AppVersion version)
+    public static void SaveDismissedVersion(string? appDataDir, AppVersion? version)
     {
+        if (string.IsNullOrEmpty(appDataDir) || version == null) return;
         try
         {
             Directory.CreateDirectory(appDataDir);
@@ -218,10 +223,12 @@ public static class UpdateService
     /// (keeping a .old backup until the copy succeeds, restoring it on
     /// failure), then relaunches. Runs detached and hidden.
     /// </summary>
-    public static string BuildHelperScript(int processId, string targetExe,
-                                           string downloadedExe, string? relaunchArgument)
+    public static string BuildHelperScript(int processId, string? targetExe,
+                                           string? downloadedExe, string? relaunchArgument)
     {
-        static string Q(string s) => "'" + s.Replace("'", "''") + "'";
+        targetExe ??= "";
+        downloadedExe ??= "";
+        static string Q(string s) => "'" + (s ?? "").Replace("'", "''") + "'";
         string arg = string.IsNullOrEmpty(relaunchArgument) ? "" : $" -ArgumentList {Q(relaunchArgument)}";
         return $$"""
             $ErrorActionPreference = 'SilentlyContinue'
@@ -290,6 +297,9 @@ public static class UpdateService
     public static async Task<string> DownloadAsync(UpdateInfo info, string updatesDir,
                                                    IProgress<int>? progress, CancellationToken ct)
     {
+        if (info == null) throw new InvalidDataException("No update information.");
+        if (!IsTrustedDownloadUrl(info.DownloadUrl))
+            throw new InvalidDataException("Update download address is not trusted.");
         Directory.CreateDirectory(updatesDir);
         string finalPath = DownloadedExePath(updatesDir, info.Version);
         if (File.Exists(finalPath) && new FileInfo(finalPath).Length == info.AssetSize &&
@@ -305,8 +315,10 @@ public static class UpdateService
             HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
 
-        long total = response.Content.Headers.ContentLength ?? info.AssetSize;
+        long total = response.Content?.Headers?.ContentLength ?? info.AssetSize;
         long done = 0;
+        if (response.Content == null)
+            throw new InvalidDataException("Update download returned no content.");
         await using (var input = await response.Content.ReadAsStreamAsync(ct))
         await using (var output = new FileStream(partPath, FileMode.Create, FileAccess.Write,
                                                  FileShare.None, 81920, useAsync: true))

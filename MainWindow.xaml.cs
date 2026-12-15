@@ -54,6 +54,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _thumbCts;
     private bool _thumbsLoaded;
     private bool _suppressThumbSelection;
+    /// <summary>True once the window starts closing (incl. update restart):
+    /// timers and async continuations must not touch UI after this.</summary>
+    private bool _closing;
 
     /// <summary>Undo unit: added/removed strokes plus select-tool transforms.</summary>
     private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed,
@@ -183,11 +186,12 @@ public partial class MainWindow : Window
         PageSlider.Maximum = Math.Max(1, _doc?.PageCount ?? 1);
         PageSlider.Value = _page + 1;
         _suppressSlider = false;
-        if (ThumbsList.Items.Count > _page)
+        if (_page >= 0 && ThumbsList.Items.Count > _page)
         {
             _suppressThumbSelection = true;
             ThumbsList.SelectedIndex = _page;
-            ThumbsList.ScrollIntoView(ThumbsList.SelectedItem);
+            if (ThumbsList.SelectedItem != null)
+                ThumbsList.ScrollIntoView(ThumbsList.SelectedItem);
             _suppressThumbSelection = false;
         }
     }
@@ -226,7 +230,8 @@ public partial class MainWindow : Window
 
     private int DesiredDpi()
     {
-        if (_doc == null) return 150;
+        if (_doc == null || _doc.PageSizes.Count == 0) return 150;
+        if (_page < 0 || _page >= _doc.PageSizes.Count) return 150;
         double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         double pageWidthPt = _doc.PageSizes[_page].Width;
         double targetPx = pageWidthPt * Canvas.ViewScale * dpiScale * 1.15;
@@ -312,6 +317,8 @@ public partial class MainWindow : Window
     /// wheel entry offset / first-open Fit Width.</summary>
     private void SwapToPage(OpenDocument doc, int page, BitmapSource? image)
     {
+        if (doc.PageSizes.Count == 0) return;
+        page = Math.Clamp(page, 0, doc.PageSizes.Count - 1);
         _displayedDoc = doc;
         _displayedPage = page;
         Canvas.SetPage(image, doc.PageSizes[page], CurrentPageStrokes());
@@ -742,8 +749,18 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        SaveCurrentSync();
-        SaveSession(cleanShutdown: true); // normal close: no recovery prompt next time
+        _closing = true;
+        _renderTimer.Stop();
+        _autosaveTimer.Stop();
+        _sessionTimer?.Stop();
+        _renderCts?.Cancel();
+        _prefetchCts?.Cancel();
+        _thumbCts?.Cancel();
+        _downloadCts?.Cancel();
+        try { SaveCurrentSync(); }
+        catch (Exception ex) { ErrorLog.Append(ex, "OnClosing:autosave"); }
+        try { SaveSession(cleanShutdown: true); } // normal close: no recovery prompt
+        catch (Exception ex) { ErrorLog.Append(ex, "OnClosing:session"); }
         base.OnClosing(e);
     }
 

@@ -41,7 +41,14 @@ public static class SessionStore
             {
                 if (!File.Exists(candidate)) continue;
                 var data = JsonSerializer.Deserialize<SessionData>(File.ReadAllText(candidate), JsonOptions);
-                if (data != null) return data;
+                if (data != null)
+                {
+                    // JSON may carry "Entries":null or null/blank paths.
+                    data.Entries = (data.Entries ?? new List<SessionEntry>())
+                        .Where(e => e != null && !string.IsNullOrWhiteSpace(e.Path))
+                        .ToList();
+                    return data;
+                }
             }
             catch { /* fall through to .bak */ }
         }
@@ -70,5 +77,6 @@ public static class SessionStore
     /// its files still exists, i.e. recovery should be offered.
     /// </summary>
     public static bool NeedsRecovery(SessionData? data) =>
-        data != null && !data.CleanShutdown && data.Entries.Any(e => File.Exists(e.Path));
+        data != null && !data.CleanShutdown && data.Entries != null &&
+        data.Entries.Any(e => e != null && !string.IsNullOrWhiteSpace(e.Path) && File.Exists(e.Path));
 }

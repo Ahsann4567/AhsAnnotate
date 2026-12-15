@@ -21,13 +21,16 @@ public partial class MainWindow
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            OfferShortcutOnce();
+            if (_closing || !IsLoaded) return;
+            try { OfferShortcutOnce(); }
+            catch (Exception ex) { ErrorLog.Append(ex, "OfferShortcutOnce"); }
         };
-        Loaded += (_, _) => timer.Start();
+        Loaded += (_, _) => { if (!_closing) timer.Start(); };
     }
 
     private void OfferShortcutOnce()
     {
+        if (_closing) return;
         string flag = ShellLogic.OfferFlagPath(AnnotationStore.AppDataDir);
         if (!ShellLogic.ShouldOfferShortcut(File.Exists(flag), ShellIntegration.ShortcutExists))
             return;
@@ -69,6 +72,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            ErrorLog.Append(ex, "CreateShortcutAndRegister");
             MessageBox.Show(this,
                 "Shortcut তৈরি করা যায়নি।\n\n" + ex.Message,
                 "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
