@@ -31,6 +31,8 @@ public partial class MainWindow : Window
     private WindowState _prevState;
     private WindowStyle _prevStyle;
     private ResizeMode _prevResize;
+    private bool _prevTopmost;
+    private Rect _prevBounds;
     private double _topBarHeight;
     private double _fullscreenShiftApplied;
 
@@ -135,6 +137,7 @@ public partial class MainWindow : Window
 
         InitLibrary(initialFile);
         InitUpdate();
+        InitShellIntegration();
     }
 
     // ----- Document open / pages -----
@@ -486,6 +489,14 @@ public partial class MainWindow : Window
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
 
+    /// <summary>
+    /// True fullscreen covering the whole monitor INCLUDING the taskbar.
+    /// Root cause of the old bug: when the window was already Maximized,
+    /// setting WindowState=Maximized again was a no-op, so the window kept
+    /// its work-area bounds and the taskbar stayed visible. Now the window
+    /// is explicitly sized to the full monitor rectangle (rcMonitor, not
+    /// rcWork) of the monitor it is on, in Normal state.
+    /// </summary>
     private void ToggleFullscreen()
     {
         if (!_fullscreen)
@@ -493,6 +504,10 @@ public partial class MainWindow : Window
             _prevState = WindowState;
             _prevStyle = WindowStyle;
             _prevResize = ResizeMode;
+            _prevTopmost = Topmost;
+            _prevBounds = _prevState == WindowState.Normal
+                ? new Rect(Left, Top, Width, Height)
+                : RestoreBounds;
             _topBarHeight = TopBar.ActualHeight;
 
             ThumbsPanel.Visibility = Visibility.Collapsed;
@@ -502,15 +517,24 @@ public partial class MainWindow : Window
             ClosePopovers();
             TopBar.Visibility = Visibility.Collapsed;
             // Stage grows upward by the top-bar height; compensate so the page
-            // stays at the same absolute position, same zoom. No refit, ever.
+            // stays at the same position, same zoom. No refit, ever.
             // Clamping may apply less (page already flush at top = no blank);
             // remember the applied amount so exit reverses exactly that.
             _fullscreenShiftApplied = Canvas.ShiftOffset(0, _topBarHeight);
 
+            var monitor = FullMonitorRectDip();
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Maximized;
+            if (WindowState != WindowState.Normal)
+                WindowState = WindowState.Normal; // un-maximize so bounds apply
+            Left = monitor.Left;
+            Top = monitor.Top;
+            Width = monitor.Width;
+            Height = monitor.Height;
+            // Cover the taskbar even if Explorer reasserts it; restored on exit.
+            Topmost = true;
             _fullscreen = true;
+            ReclampAfterResize();
 
             // Fullscreen: page moves up/down only, never left/right —
             // unless the user deliberately chose Locked.
@@ -519,19 +543,86 @@ public partial class MainWindow : Window
         }
         else
         {
-            WindowState = _prevState;
+            Topmost = _prevTopmost;
             WindowStyle = _prevStyle;
             ResizeMode = _prevResize;
+            if (_prevState == WindowState.Maximized)
+            {
+                // Restore normal bounds first, then maximize, so Windows
+                // remembers the right restore rectangle.
+                Left = _prevBounds.Left;
+                Top = _prevBounds.Top;
+                Width = _prevBounds.Width;
+                Height = _prevBounds.Height;
+                WindowState = WindowState.Maximized;
+            }
+            else
+            {
+                WindowState = WindowState.Normal;
+                Left = _prevBounds.Left;
+                Top = _prevBounds.Top;
+                Width = _prevBounds.Width;
+                Height = _prevBounds.Height;
+            }
             TopBar.Visibility = Visibility.Visible;
             Canvas.ShiftOffset(0, -_fullscreenShiftApplied);
             _fullscreen = false;
             RestoreUpdateBanner();
+            ReclampAfterResize();
 
             if (Canvas.LockMode != MoveLock.Locked)
                 SetLockMode(MoveLock.Free);
         }
         SetToolButtonActive(FullscreenBtn, _fullscreen);
     }
+
+    /// <summary>After the window resize settles, re-clamp the page offset
+    /// against the new viewport height so no blank space can show. Zoom
+    /// and position are otherwise untouched.</summary>
+    private void ReclampAfterResize() =>
+        Dispatcher.BeginInvoke(() => Canvas.ShiftOffset(0, 0),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+
+    /// <summary>Full bounds (taskbar included) of the monitor this window
+    /// is on, in WPF device-independent units.</summary>
+    private Rect FullMonitorRectDip()
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var (left, top, width, height) = ViewGeometry.PhysicalToDipRect(
+                info.rcMonitor.Left, info.rcMonitor.Top,
+                info.rcMonitor.Right, info.rcMonitor.Bottom,
+                dpi.DpiScaleX, dpi.DpiScaleY);
+            return new Rect(left, top, width, height);
+        }
+        // Fallback: primary screen full size (still covers the taskbar).
+        return new Rect(0, 0, SystemParameters.PrimaryScreenWidth,
+                        SystemParameters.PrimaryScreenHeight);
+    }
+
+    private const int MONITOR_DEFAULTTONEAREST = 2;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor; // full monitor, taskbar included
+        public RECT rcWork;    // work area — deliberately NOT used
+        public int dwFlags;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     // ----- Export -----
 
@@ -691,6 +782,7 @@ public partial class MainWindow : Window
             case Key.E when ctrl && shift: ExportPdf_Click(this, e); break;
             case Key.E when !ctrl: SelectTool(ToolKind.Eraser); break;
             case Key.O when ctrl: Open_Click(this, e); break;
+            case Key.W when ctrl: CloseCurrentFile(); break;
             case Key.Z when ctrl && shift: Redo_Click(this, e); break;
             case Key.Z when ctrl: Undo_Click(this, e); break;
             case Key.Y when ctrl: Redo_Click(this, e); break;

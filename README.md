@@ -103,7 +103,15 @@ both sides. AhsAnnotate breaks that limitation:
   `S` select, `T` shapes, `L` laser, `K` movement lock, `Delete` delete
   selection, `Ctrl+Z` / `Ctrl+Y` undo/redo, `PageUp`/`PageDown` and
   `←`/`→` pages, `Ctrl+G` go to slide, `Ctrl+L` library, `+`/`−` zoom,
-  `F11` fullscreen, `Esc` exit/close, `Ctrl+O` open.
+  `F11` fullscreen (covers the whole monitor, taskbar included),
+  `Esc` exit/close, `Ctrl+O` open, `Ctrl+W` close file (back to start,
+  file stays in the library).
+- **Desktop shortcut + Open with**: first run offers a Desktop shortcut;
+  the top-bar **Shortcut** button creates/repairs it anytime and adds
+  AhsAnnotate to the PDF right-click "Open with" menu (per-user only,
+  your default PDF app is untouched).
+- **Close file** (← Close button or `Ctrl+W`): autosaves and returns to
+  the start screen without quitting; the file stays in the library.
 - Per-monitor DPI awareness: sharp on 1080p, 4K and mixed-DPI setups.
 - Mouse, touch and stylus input.
 

@@ -90,6 +90,22 @@ public static class ViewGeometry
         return direction > 0 ? 0 : viewportH - scaledH;
     }
 
+    /// <summary>
+    /// Converts a physical-pixel monitor rectangle (Win32 rcMonitor, the
+    /// FULL monitor including the taskbar area — never rcWork) into WPF
+    /// device-independent units for Window Left/Top/Width/Height.
+    /// </summary>
+    public static (double Left, double Top, double Width, double Height) PhysicalToDipRect(
+        double physLeft, double physTop, double physRight, double physBottom,
+        double dpiScaleX, double dpiScaleY)
+    {
+        if (dpiScaleX <= 0) dpiScaleX = 1;
+        if (dpiScaleY <= 0) dpiScaleY = 1;
+        return (physLeft / dpiScaleX, physTop / dpiScaleY,
+                (physRight - physLeft) / dpiScaleX,
+                (physBottom - physTop) / dpiScaleY);
+    }
+
     /// <summary>Pages kept in the render cache: previous, current, next only.</summary>
     public static IReadOnlyList<int> CacheWindow(int current, int pageCount)
     {

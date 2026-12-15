@@ -69,6 +69,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -84,16 +85,28 @@
                     </Border>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.2.2" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.2.3" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <Border Grid.Column="1" Background="{StaticResource PanelAltBrush}"
-                        BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
-                        CornerRadius="12" Padding="11,5" Margin="14,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="FileChip" Text="No file open" Foreground="{StaticResource MutedBrush}"
-                               FontSize="12" MaxWidth="320" TextTrimming="CharacterEllipsis"/>
-                </Border>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                            Margin="14,0,0,0">
+                    <Button x:Name="CloseFileBtn" Style="{StaticResource LabelButton}"
+                            Visibility="Collapsed" Margin="0,0,8,0"
+                            ToolTip="Close this file and go back (Ctrl+W). Annotations are autosaved; the file stays in the library."
+                            Click="CloseFile_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="←" FontSize="14" VerticalAlignment="Center"/>
+                            <TextBlock Text="Close" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Border Background="{StaticResource PanelAltBrush}"
+                            BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                            CornerRadius="12" Padding="11,5" VerticalAlignment="Center">
+                        <TextBlock x:Name="FileChip" Text="No file open" Foreground="{StaticResource MutedBrush}"
+                                   FontSize="12" MaxWidth="280" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                </StackPanel>
 
                 <Border Grid.Column="3" Background="{StaticResource PanelAltBrush}"
                         BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
@@ -144,7 +157,13 @@
                         Margin="8,0,0,0" ToolTip="Check for updates" Click="CheckUpdates_Click">
                     <TextBlock Text="Update"/>
                 </Button>
-                <Button Grid.Column="9" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
+                <Button x:Name="ShortcutBtn" Grid.Column="9" Style="{StaticResource LabelButton}"
+                        Margin="8,0,0,0"
+                        ToolTip="Create/repair Desktop shortcut + PDF Open with"
+                        Click="Shortcut_Click">
+                    <TextBlock Text="Shortcut"/>
+                </Button>
+                <Button Grid.Column="10" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
                         ToolTip="Fullscreen (F11)" Click="Fullscreen_Click">
                     <Path Data="{StaticResource IconFullscreen}" Width="17" Height="17" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -192,6 +211,9 @@
                                 Padding="22,10" FontSize="14" Click="Open_Click"/>
                         <Button Style="{StaticResource LabelButton}" Content="Import folder"
                                 Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="ImportFolder_Click"/>
+                        <Button Style="{StaticResource LabelButton}" Content="Desktop shortcut"
+                                Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="Shortcut_Click"
+                                ToolTip="Create Desktop shortcut + PDF Open with"/>
                     </StackPanel>
                     <TextBlock x:Name="StartVersionText" Text="Free and open source (MIT) · by AhsAn"
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5"
@@ -361,6 +383,14 @@
                                 <Setter Property="Padding" Value="8,6"/>
                                 <Setter Property="Margin" Value="0,0,0,4"/>
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="ContextMenu">
+                                    <Setter.Value>
+                                        <ContextMenu>
+                                            <MenuItem Header="Close file (stays in library)"
+                                                      Tag="{Binding Path}" Click="LibraryClose_Click"/>
+                                        </ContextMenu>
+                                    </Setter.Value>
+                                </Setter>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">

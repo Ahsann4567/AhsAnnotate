@@ -248,6 +248,7 @@ public partial class MainWindow
             FileChip.Text = doc.DisplayName;
             Title = doc.DisplayName + " — AhsAnnotate";
             StartScreen.Visibility = Visibility.Collapsed;
+            CloseFileBtn.Visibility = Visibility.Visible;
             ExportPdfBtn.IsEnabled = true;
             ExportPngBtn.IsEnabled = true;
             ThumbsPanel.Visibility = Visibility.Collapsed;
@@ -333,18 +334,69 @@ public partial class MainWindow
             }
             else
             {
-                StartScreen.Visibility = Visibility.Visible;
-                FileChip.Text = "No file open";
-                Title = "AhsAnnotate";
-                ExportPdfBtn.IsEnabled = false;
-                ExportPngBtn.IsEnabled = false;
-                ClearRenderCache();
-                _displayedDoc = null;
-                _displayedPage = -1;
-                Canvas.SetPage(null, new Size(0, 0), Array.Empty<Models.Stroke>());
-                UpdatePageUi();
+                ShowStartScreen();
             }
         }
+    }
+
+
+    // ----- Close current file (back to start, app stays open) -----
+
+    private void CloseFile_Click(object sender, RoutedEventArgs e) => CloseCurrentFile();
+
+    /// <summary>
+    /// Closes the open file and returns to the start screen. Annotations
+    /// are autosaved first; the file stays in the library list so it can
+    /// be reopened with one click — closing is not removing.
+    /// </summary>
+    private void CloseCurrentFile()
+    {
+        if (_doc == null) return;
+        if (_fullscreen) ToggleFullscreen(); // start screen is a windowed view
+        SaveCurrentSync(); // ink is safe before the view goes away
+        _autosaveTimer.Stop();
+        _activeEntry = null;
+        _doc = null;
+        _strokes = new List<Models.Stroke>();
+        _undo.Clear();
+        _redo.Clear();
+        UpdateUndoButtons();
+        ShowStartScreen();
+        if (_library.Count > 0)
+            LibraryPanel.Visibility = Visibility.Visible; // pick the next file
+        SaveSession(); // no active file in the journal now
+    }
+
+    private void ShowStartScreen()
+    {
+        _thumbCts?.Cancel();
+        _thumbsLoaded = false;
+        ClearRenderCache();
+        _displayedDoc = null;
+        _displayedPage = -1;
+        Canvas.SetPage(null, new Size(0, 0), Array.Empty<Models.Stroke>());
+        StartScreen.Visibility = Visibility.Visible;
+        CloseFileBtn.Visibility = Visibility.Collapsed;
+        RestoreBanner.Visibility = Visibility.Collapsed;
+        ThumbsPanel.Visibility = Visibility.Collapsed;
+        ClosePopovers();
+        FileChip.Text = "No file open";
+        Title = "AhsAnnotate";
+        ExportPdfBtn.IsEnabled = false;
+        ExportPngBtn.IsEnabled = false;
+        BuildThumbnails();
+        UpdatePageUi();
+        SyncLibrarySelection();
+    }
+
+    /// <summary>Library item context menu: close that file if it is open
+    /// (it stays in the library).</summary>
+    private void LibraryClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string path }) return;
+        if (_activeEntry != null &&
+            string.Equals(_activeEntry.Path, path, StringComparison.OrdinalIgnoreCase))
+            CloseCurrentFile();
     }
 
     // ----- Restored-annotation banner -----
