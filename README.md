@@ -122,6 +122,23 @@ Grab the latest `AhsAnnotate.exe` from the
 self-contained file, no installer and no .NET runtime needed. Windows 10/11
 (64-bit).
 
+## Updating
+
+AhsAnnotate updates itself from inside the app. A few seconds after startup
+it quietly checks the GitHub Releases page (silent if you are offline — it
+never blocks annotating); you can also click **Update** in the top bar any
+time to check manually. The current version is shown next to the app name.
+
+When a newer version exists, a banner offers **Update now** or **Later**
+(Later remembers that version and won't nag again until an even newer one
+comes out). Update now downloads the new exe to
+`%AppData%\AhsAnnotate\updates\` with progress and cancel, verifies it, then
+asks to restart: annotations are autosaved, the portable exe is replaced in
+place (the old one is kept as `.old` until the swap succeeds), and
+AhsAnnotate relaunches with your file. If the exe lives somewhere not
+writable (e.g. Program Files), the app says so, keeps the downloaded file,
+and offers to open the release page instead.
+
 ## Build from source
 
 Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).

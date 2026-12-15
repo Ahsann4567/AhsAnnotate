@@ -11,9 +11,9 @@
 
     <AssemblyName>AhsAnnotate</AssemblyName>
     <RootNamespace>AhsAnnotate</RootNamespace>
-    <Version>0.2.1</Version>
-    <AssemblyVersion>0.2.1.0</AssemblyVersion>
-    <FileVersion>0.2.1.0</FileVersion>
+    <Version>0.2.2</Version>
+    <AssemblyVersion>0.2.2.0</AssemblyVersion>
+    <FileVersion>0.2.2.0</FileVersion>
     <Product>AhsAnnotate</Product>
     <Title>AhsAnnotate — Annotate PDFs, your way</Title>
     <Description>Free open-source PDF annotation for Windows. Your page. Your zoom. Your ink.</Description>

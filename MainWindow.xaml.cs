@@ -57,8 +57,11 @@ public partial class MainWindow : Window
     private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed,
                                     List<TransformItem>? Transforms = null);
 
+    private readonly string? _initialFile;
+
     public MainWindow(string? initialFile)
     {
+        _initialFile = initialFile;
         InitializeComponent();
 
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
@@ -131,6 +134,7 @@ public partial class MainWindow : Window
         };
 
         InitLibrary(initialFile);
+        InitUpdate();
     }
 
     // ----- Document open / pages -----
@@ -494,6 +498,7 @@ public partial class MainWindow : Window
             ThumbsPanel.Visibility = Visibility.Collapsed;
             LibraryPanel.Visibility = Visibility.Collapsed;
             RestoreBanner.Visibility = Visibility.Collapsed;
+            UpdateBanner.Visibility = Visibility.Collapsed; // reappears after fullscreen
             ClosePopovers();
             TopBar.Visibility = Visibility.Collapsed;
             // Stage grows upward by the top-bar height; compensate so the page
@@ -520,6 +525,7 @@ public partial class MainWindow : Window
             TopBar.Visibility = Visibility.Visible;
             Canvas.ShiftOffset(0, -_fullscreenShiftApplied);
             _fullscreen = false;
+            RestoreUpdateBanner();
 
             if (Canvas.LockMode != MoveLock.Locked)
                 SetLockMode(MoveLock.Free);
