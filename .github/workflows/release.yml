@@ -29,14 +29,22 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           -o publish
 
-      - name: Create GitHub Release with exe attached
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DSourceExe="$env:GITHUB_WORKSPACE\publish\AhsAnnotate.exe" installer\AhsAnnotate.iss'
+
+      - name: Create GitHub Release with exe and setup attached
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME publish/AhsAnnotate.exe --clobber
+            gh release upload $env:GITHUB_REF_NAME publish/AhsAnnotate.exe installer/Output/AhsAnnotate-Setup.exe --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME publish/AhsAnnotate.exe --title "AhsAnnotate $env:GITHUB_REF_NAME" --generate-notes
+            gh release create $env:GITHUB_REF_NAME publish/AhsAnnotate.exe installer/Output/AhsAnnotate-Setup.exe --title "AhsAnnotate $env:GITHUB_REF_NAME" --generate-notes
           }
