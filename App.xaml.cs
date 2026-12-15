@@ -55,10 +55,31 @@ public partial class App : Application
         catch { /* nothing more we can do */ }
     }
 
+    // Error-dialog dedupe: a failing layout/render pass can rethrow the
+    // same exception on every dispatcher pump, and a modal dialog per
+    // throw stacks into a storm of windows. Log every occurrence, but
+    // show the dialog at most once per identical error per minute, and
+    // never while one is already open.
+    private bool _errorDialogOpen;
+    private string? _lastErrorKey;
+    private DateTime _lastErrorDialogUtc = DateTime.MinValue;
+
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         ErrorLog.Append(e.Exception, "DispatcherUnhandledException");
         EmergencySave();
+        e.Handled = true; // keep running; autosave/session are already safe
+
+        string key = (e.Exception?.GetType().FullName ?? "?") + "|" +
+                     (e.Exception?.Message ?? "");
+        var now = DateTime.UtcNow;
+        if (_errorDialogOpen) return;
+        if (key == _lastErrorKey && now - _lastErrorDialogUtc < TimeSpan.FromSeconds(60))
+            return; // identical repeat: already logged above, stay silent
+
+        _errorDialogOpen = true;
+        _lastErrorKey = key;
+        _lastErrorDialogUtc = now;
         try
         {
             MessageBox.Show(
@@ -69,6 +90,10 @@ public partial class App : Application
                 "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch { /* even the error dialog must not take the app down */ }
-        e.Handled = true; // keep running; autosave/session are already safe
+        finally
+        {
+            _errorDialogOpen = false;
+            _lastErrorDialogUtc = DateTime.UtcNow;
+        }
     }
 }

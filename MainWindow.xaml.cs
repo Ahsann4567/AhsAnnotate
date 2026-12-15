@@ -230,6 +230,7 @@ public partial class MainWindow : Window
 
     private void UpdatePageUi()
     {
+        if (CountBtn == null || PageSlider == null || ThumbsList == null) return;
         CountBtn.Content = _doc == null ? "– / –" : $"{_page + 1} / {_doc.PageCount}";
         _suppressSlider = true;
         PageSlider.Maximum = Math.Max(1, _doc?.PageCount ?? 1);
@@ -432,12 +433,15 @@ public partial class MainWindow : Window
     private void BuildThumbnails()
     {
         _thumbs.Clear();
-        if (_doc != null)
+        if (_doc == null)
         {
-            for (int i = 0; i < _doc.PageCount; i++)
-                _thumbs.Add(new ThumbItem { Number = i + 1 });
+            // No document: leave an empty list, nothing to build.
+            if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
+            return;
         }
-        ThumbsList.ItemsSource = _thumbs;
+        for (int i = 0; i < _doc.PageCount; i++)
+            _thumbs.Add(new ThumbItem { Number = i + 1 });
+        if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
         UpdatePageUi();
     }
 

@@ -85,7 +85,7 @@
                     </Border>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.2.5" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.2.6" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -383,14 +383,9 @@
                                 <Setter Property="Padding" Value="8,6"/>
                                 <Setter Property="Margin" Value="0,0,0,4"/>
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                <Setter Property="ContextMenu">
-                                    <Setter.Value>
-                                        <ContextMenu>
-                                            <MenuItem Header="Close file (stays in library)"
-                                                      Tag="{Binding Path}" Click="LibraryClose_Click"/>
-                                        </ContextMenu>
-                                    </Setter.Value>
-                                </Setter>
+                                <!-- Context menu is built in code-behind (InitLibrary):
+                                     an event handler inside Setter.Value triggers
+                                     "Set connectionId threw an exception" storms. -->
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
@@ -435,10 +430,12 @@
                                         <TextBlock Text="✎ annotated" Foreground="White" FontSize="10.5"
                                                    FontWeight="Bold"/>
                                     </Border>
+                                    <!-- Click wired via ButtonBase.Click attached
+                                         handler in InitLibrary: handlers inside
+                                         templates break BAML connectionIds. -->
                                     <Button Grid.Column="2" Content="✕" Tag="{Binding Path}"
                                             Style="{StaticResource ToolButton}" Width="28" Height="28"
-                                            Margin="4,0,0,0" ToolTip="Remove from library"
-                                            Click="LibraryRemove_Click"/>
+                                            Margin="4,0,0,0" ToolTip="Remove from library"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

@@ -3,8 +3,10 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AhsAnnotate.Services;
 using Microsoft.Win32;
@@ -54,9 +56,33 @@ public partial class MainWindow
     private CancellationTokenSource? _batchCts;
     private DispatcherTimer? _sessionTimer;
 
+    private LibraryEntry? _contextEntry;
+    private MenuItem? _contextCloseItem;
+
     private void InitLibrary(string? initialFile)
     {
         LibraryList.ItemsSource = _library;
+
+        // Library item context menu, built in code: an event handler inside
+        // a Style Setter.Value (the old XAML) makes WPF throw
+        // "Set connectionId threw an exception" every time item containers
+        // are realized, stacking error dialogs when the panel is shown.
+        _contextCloseItem = new MenuItem { Header = "Close file (stays in library)" };
+        _contextCloseItem.Click += (_, _) =>
+        {
+            if (_contextEntry != null && ReferenceEquals(_contextEntry, _activeEntry))
+                CloseCurrentFile();
+        };
+        var menu = new ContextMenu();
+        menu.Items.Add(_contextCloseItem);
+        LibraryList.ContextMenu = menu;
+        LibraryList.ContextMenuOpening += LibraryList_ContextMenuOpening;
+
+        // Remove (✕) button inside the item DataTemplate: wired here via an
+        // attached handler instead of Click= in the template, for the same
+        // BAML connectionId reason as the context menu above.
+        LibraryList.AddHandler(ButtonBase.ClickEvent,
+            new RoutedEventHandler(LibraryRemove_Click));
         var view = CollectionViewSource.GetDefaultView(_library);
         view.Filter = item =>
         {
@@ -307,10 +333,17 @@ public partial class MainWindow
 
     private void SyncLibrarySelection()
     {
+        if (LibraryList == null) return;
         _suppressLibrarySelection = true;
-        LibraryList.SelectedItem = _activeEntry;
-        if (_activeEntry != null) LibraryList.ScrollIntoView(_activeEntry);
-        _suppressLibrarySelection = false;
+        try
+        {
+            LibraryList.SelectedItem = _activeEntry; // null clears selection
+            if (_activeEntry != null) LibraryList.ScrollIntoView(_activeEntry);
+        }
+        finally
+        {
+            _suppressLibrarySelection = false;
+        }
     }
 
     private async void LibraryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -334,7 +367,9 @@ public partial class MainWindow
 
     private async void LibraryRemove_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string path }) return;
+        // Attached handler on LibraryList: the button is e.OriginalSource.
+        if (e.OriginalSource is not Button { Tag: string path }) return;
+        e.Handled = true;
         var entry = _library.FirstOrDefault(x =>
             string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         if (entry == null) return;
@@ -412,19 +447,37 @@ public partial class MainWindow
         Title = "AhsAnnotate";
         ExportPdfBtn.IsEnabled = false;
         ExportPngBtn.IsEnabled = false;
-        BuildThumbnails();
+        // No document: just clear stale thumbnails, never rebuild them.
+        _thumbs.Clear();
+        if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
         UpdatePageUi();
         SyncLibrarySelection();
     }
 
     /// <summary>Library item context menu: close that file if it is open
-    /// (it stays in the library).</summary>
-    private void LibraryClose_Click(object sender, RoutedEventArgs e)
+    /// (it stays in the library). The menu itself is built in InitLibrary;
+    /// here we only record which entry was right-clicked.</summary>
+    private void LibraryList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (sender is not MenuItem { Tag: string path }) return;
-        if (_activeEntry != null &&
-            string.Equals(_activeEntry.Path, path, StringComparison.OrdinalIgnoreCase))
-            CloseCurrentFile();
+        var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        _contextEntry = item?.DataContext as LibraryEntry;
+        if (_contextEntry == null)
+        {
+            e.Handled = true; // right-click on empty list area: no menu
+            return;
+        }
+        if (_contextCloseItem != null)
+            _contextCloseItem.IsEnabled = ReferenceEquals(_contextEntry, _activeEntry);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? node) where T : DependencyObject
+    {
+        while (node != null)
+        {
+            if (node is T match) return match;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return null;
     }
 
     // ----- Restored-annotation banner -----
