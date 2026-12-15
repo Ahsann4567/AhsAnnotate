@@ -67,6 +67,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -104,8 +105,8 @@
                     </StackPanel>
                 </Border>
 
-                <Button Grid.Column="4" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
-                        ToolTip="Open PDF or image (Ctrl+O)" Click="Open_Click">
+                <Button Grid.Column="5" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
+                        ToolTip="Open PDFs or images — select many at once (Ctrl+O)" Click="Open_Click">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconOpen}" Width="15" Height="15" Stretch="Uniform"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -113,7 +114,7 @@
                         <TextBlock Text="Open" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ExportPdfBtn" Grid.Column="5" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
+                <Button x:Name="ExportPdfBtn" Grid.Column="6" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
                         ToolTip="Export annotated PDF (Ctrl+Shift+E)" Click="ExportPdf_Click" IsEnabled="False">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconExport}" Width="15" Height="15" Stretch="Uniform"
@@ -123,11 +124,20 @@
                         <TextBlock Text="Export PDF" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ExportPngBtn" Grid.Column="6" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
+                <Button x:Name="ExportPngBtn" Grid.Column="7" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
                         ToolTip="Export current page as PNG" Click="ExportPng_Click" IsEnabled="False">
                     <TextBlock Text="PNG"/>
                 </Button>
-                <Button Grid.Column="7" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
+                <Button x:Name="LibraryBtn" Grid.Column="4" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
+                        ToolTip="Document library — 500+ PDFs (Ctrl+L)" Click="Library_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconLibrary}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" Fill="Transparent"/>
+                        <TextBlock x:Name="LibraryBtnText" Text="Library" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="8" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
                         ToolTip="Fullscreen (F11)" Click="Fullscreen_Click">
                     <Path Data="{StaticResource IconFullscreen}" Width="17" Height="17" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -167,12 +177,15 @@
                     <TextBlock Text="Your page. Your zoom. Your ink."
                                Foreground="{StaticResource AccentSoftBrush}" FontSize="14"
                                HorizontalAlignment="Center" Margin="0,6,0,0"/>
-                    <TextBlock Text="Open a PDF or image, or drag and drop it here."
+                    <TextBlock Text="Open PDFs or images (500+ at once), import a folder, or drag and drop here."
                                Foreground="{StaticResource MutedBrush}" FontSize="13"
                                HorizontalAlignment="Center" Margin="0,18,0,0"/>
-                    <Button Style="{StaticResource AccentButton}" Content="Open file  (Ctrl+O)"
-                            HorizontalAlignment="Center" Margin="0,16,0,0" Padding="22,10"
-                            FontSize="14" Click="Open_Click"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                        <Button Style="{StaticResource AccentButton}" Content="Open files  (Ctrl+O)"
+                                Padding="22,10" FontSize="14" Click="Open_Click"/>
+                        <Button Style="{StaticResource LabelButton}" Content="Import folder"
+                                Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="ImportFolder_Click"/>
+                    </StackPanel>
                     <TextBlock Text="Free and open source (MIT) · by AhsAn"
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5"
                                HorizontalAlignment="Center" Margin="0,18,0,0"/>
@@ -197,6 +210,22 @@
                     VerticalAlignment="Stretch" Width="122" Margin="12,12,0,76"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <Slider x:Name="PageSlider" Minimum="1" Maximum="1" Value="1"
+                                IsSnapToTickEnabled="True" TickFrequency="1"
+                                ToolTip="Slide changer" ValueChanged="PageSlider_ValueChanged"/>
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="GoToBox" FontSize="12.5" Padding="6,4"
+                                     ToolTip="Go to slide number (Ctrl+G)" KeyDown="GoToBox_KeyDown"/>
+                            <Button Grid.Column="1" Style="{StaticResource LabelButton}" Content="Go"
+                                    Margin="6,0,0,0" Padding="10,4" Click="GoTo_Click"/>
+                        </Grid>
+                    </StackPanel>
                 <ListBox x:Name="ThumbsList" Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          SelectionChanged="ThumbsList_SelectionChanged">
@@ -239,6 +268,186 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- Restored-annotation suggestion banner (non-blocking) -->
+            <Border x:Name="RestoreBanner" Visibility="Collapsed" HorizontalAlignment="Center"
+                    VerticalAlignment="Top" Margin="0,14,0,0"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource AccentBrush}"
+                    BorderThickness="1" CornerRadius="14" Padding="16,10">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="আগের annotation ফিরে এসেছে — annotation-সহ PDF save করবেন?"
+                               Foreground="{StaticResource TextBrush}" FontSize="13"
+                               VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource AccentButton}" Content="Export annotated PDF"
+                            Margin="14,0,0,0" Click="BannerExport_Click"/>
+                    <Button Style="{StaticResource LabelButton}" Content="Later"
+                            Margin="8,0,0,0" Click="BannerLater_Click"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Document library (500+ files, path-only sessions) -->
+            <Border x:Name="LibraryPanel" Visibility="Collapsed" HorizontalAlignment="Right"
+                    VerticalAlignment="Stretch" Width="320" Margin="0,12,12,76"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="14" Padding="14">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top">
+                        <TextBlock x:Name="LibraryTitle" Text="Library" Foreground="{StaticResource TextBrush}"
+                                   FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource ToolButton}" Content="✕" HorizontalAlignment="Right"
+                                ToolTip="Close library" Click="Library_Click"/>
+                    </Grid>
+                    <TextBox x:Name="LibrarySearch" DockPanel.Dock="Top" Margin="0,10,0,0"
+                             FontSize="13" Padding="8,6" ToolTip="Search files"
+                             TextChanged="LibrarySearch_TextChanged"/>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource LabelButton}" Content="＋ Add files"
+                                    Margin="0,0,4,0" Click="Open_Click"/>
+                            <Button Grid.Column="1" Style="{StaticResource LabelButton}" Content="Import folder"
+                                    Margin="4,0,0,0" Click="ImportFolder_Click"/>
+                        </Grid>
+                        <CheckBox x:Name="RecursiveCheck" Content="Include subfolders"
+                                  Foreground="{StaticResource MutedBrush}" FontSize="12.5"
+                                  Margin="2,9,0,0"/>
+                        <Button x:Name="ExportAllBtn" Style="{StaticResource AccentButton}"
+                                Content="Export all annotated" Margin="0,10,0,0" Padding="12,9"
+                                ToolTip="Export every annotated file in the library, one by one"
+                                Click="ExportAll_Click"/>
+                    </StackPanel>
+                    <ListBox x:Name="LibraryList" Margin="0,10,0,0" Background="Transparent"
+                             BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             SelectionChanged="LibraryList_SelectionChanged">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="8,6"/>
+                                <Setter Property="Margin" Value="0,0,0,4"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bd" Background="Transparent" CornerRadius="9"
+                                                    BorderBrush="Transparent" BorderThickness="1.5"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                   FontSize="13" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Folder}" Foreground="{StaticResource MutedBrush}"
+                                                   FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Background="{StaticResource AccentBrush}"
+                                            CornerRadius="8" Padding="7,2" Margin="8,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding BadgeVisibility}">
+                                        <TextBlock Text="✎ annotated" Foreground="White" FontSize="10.5"
+                                                   FontWeight="Bold"/>
+                                    </Border>
+                                    <Button Grid.Column="2" Content="✕" Tag="{Binding Path}"
+                                            Style="{StaticResource ToolButton}" Width="28" Height="28"
+                                            Margin="4,0,0,0" ToolTip="Remove from library"
+                                            Click="LibraryRemove_Click"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- Shapes / geometry popover (Note 3 inspired) -->
+            <Border x:Name="ShapesPop" Visibility="Collapsed" HorizontalAlignment="Left"
+                    VerticalAlignment="Bottom" Width="290" Margin="300,0,0,72"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="14" Padding="14">
+                <StackPanel>
+                    <TextBlock Text="SHAPES · MATH / GEOMETRY" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
+                    <UniformGrid x:Name="ShapePanel" Columns="2"/>
+                    <TextBlock Text="Drag on the page to draw. Shift = square / circle / 45°."
+                               Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
+                               TextWrapping="Wrap"/>
+                    <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
+                    <UniformGrid Columns="3">
+                        <Button x:Name="RulerBtn" Style="{StaticResource LabelButton}" Content="📏 Ruler"
+                                Margin="3" ToolTip="Ruler overlay: drag to move, ⟳ or wheel to rotate, pen snaps to its edge"
+                                Click="Ruler_Click"/>
+                        <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" Content="Protractor"
+                                Margin="3" ToolTip="Protractor overlay (drag centre hub)"
+                                Click="Protractor_Click"/>
+                        <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" Content="Laser"
+                                Margin="3" ToolTip="Laser pointer (L) — fading trail, never saved"
+                                Click="Laser_Click"/>
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- Batch export progress -->
+            <Border x:Name="BatchOverlay" Visibility="Collapsed" HorizontalAlignment="Center"
+                    VerticalAlignment="Center" Width="420"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="16" Padding="28,22">
+                <StackPanel>
+                    <TextBlock Text="Exporting annotated files" Foreground="{StaticResource TextBrush}"
+                               FontSize="15" FontWeight="Bold"/>
+                    <TextBlock x:Name="BatchText" Text="" Foreground="{StaticResource MutedBrush}"
+                               FontSize="12.5" Margin="0,8,0,0" TextTrimming="CharacterEllipsis"/>
+                    <ProgressBar x:Name="BatchBar" Height="8" Margin="0,14,0,0" Minimum="0" Maximum="100"
+                                 Foreground="{StaticResource AccentBrush}"
+                                 Background="{StaticResource PanelAltBrush}"/>
+                    <Button Style="{StaticResource LabelButton}" Content="Cancel"
+                            HorizontalAlignment="Right" Margin="0,16,0,0" Click="BatchCancel_Click"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Go to slide -->
+            <Border x:Name="GoToOverlay" Visibility="Collapsed" HorizontalAlignment="Center"
+                    VerticalAlignment="Center" Width="300"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="16" Padding="24,20">
+                <StackPanel>
+                    <TextBlock x:Name="GoToLabel" Text="Go to slide" Foreground="{StaticResource TextBrush}"
+                               FontSize="15" FontWeight="Bold"/>
+                    <TextBox x:Name="GoToBigBox" FontSize="16" Padding="9,7" Margin="0,12,0,0"
+                             KeyDown="GoToBigBox_KeyDown"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                        <Button Style="{StaticResource LabelButton}" Content="Cancel" Click="GoToCancel_Click"/>
+                        <Button Style="{StaticResource AccentButton}" Content="Go" Margin="8,0,0,0"
+                                Click="GoToBig_Click"/>
+                    </StackPanel>
+                </StackPanel>
             </Border>
 
             <!-- Pen options popover (Note style) -->
@@ -329,6 +538,21 @@
                               StrokeEndLineCap="Round" Fill="Transparent"/>
                     </Button>
 
+                    <Button x:Name="SelectBtn" Style="{StaticResource ToolButton}" Tag="Select"
+                            ToolTip="Select (S): drag a box, then move / resize / Delete annotations"
+                            Click="Tool_Click">
+                        <Path Data="{StaticResource IconSelect}" Width="18" Height="18" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeDashArray="3 2" Fill="Transparent"/>
+                    </Button>
+                    <Button x:Name="ShapesBtn" Style="{StaticResource ToolButton}" Tag="Shapes"
+                            ToolTip="Shapes (T): line, arrow, rectangle, circle, triangle, axes, ruler"
+                            Click="Tool_Click">
+                        <Path Data="{StaticResource IconShapes}" Width="18" Height="18" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" Fill="Transparent"/>
+                    </Button>
+
                     <Border Style="{StaticResource Divider}"/>
                     <StackPanel x:Name="ColorPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                     <Border Style="{StaticResource Divider}"/>
@@ -378,6 +602,15 @@
 
                     <Border Style="{StaticResource Divider}"/>
 
+                    <Button x:Name="LockBtn" Style="{StaticResource ToolButton}"
+                            ToolTip="Movement: Free — click to cycle Free / Vertical only / Locked (K)"
+                            Click="Lock_Click">
+                        <Path x:Name="LockIcon" Data="{StaticResource IconUnlock}" Width="17" Height="17"
+                              Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round" Fill="Transparent"/>
+                    </Button>
                     <Button x:Name="FullscreenBtn" Style="{StaticResource ToolButton}"
                             ToolTip="Fullscreen (F11)" Click="Fullscreen_Click">
                         <Path Data="{StaticResource IconFullscreen}" Width="16" Height="16" Stretch="Uniform"

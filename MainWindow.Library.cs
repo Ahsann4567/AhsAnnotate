@@ -1,0 +1,505 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Threading;
+using AhsAnnotate.Services;
+using Microsoft.Win32;
+
+namespace AhsAnnotate;
+
+/// <summary>One library document: path-only session. Bytes/render exist only
+/// while it is the active document; inactive strokes stay in autosave JSON.</summary>
+public sealed class LibraryEntry : INotifyPropertyChanged
+{
+    public required string Path { get; init; }
+    public string Name => System.IO.Path.GetFileName(Path);
+    public string Folder => System.IO.Path.GetDirectoryName(Path) ?? "";
+    public int Page { get; set; }
+    public bool Visited { get; set; }
+
+    private bool _hasAnnotations;
+    public bool HasAnnotations
+    {
+        get => _hasAnnotations;
+        set
+        {
+            if (_hasAnnotations == value) return;
+            _hasAnnotations = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasAnnotations)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(BadgeVisibility)));
+        }
+    }
+
+    public Visibility BadgeVisibility => HasAnnotations ? Visibility.Visible : Visibility.Collapsed;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+/// <summary>
+/// Document library (500+ PDFs/images), session journal + crash recovery,
+/// restored-annotation banner, and batch export. Only the active document's
+/// bytes are held in memory; switching autosaves the current document first.
+/// </summary>
+public partial class MainWindow
+{
+    private readonly ObservableCollection<LibraryEntry> _library = new();
+    private LibraryEntry? _activeEntry;
+    private readonly HashSet<string> _bannerDismissed = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressLibrarySelection;
+    private bool _suppressSlider;
+    private CancellationTokenSource? _batchCts;
+    private DispatcherTimer? _sessionTimer;
+
+    private void InitLibrary(string? initialFile)
+    {
+        LibraryList.ItemsSource = _library;
+        var view = CollectionViewSource.GetDefaultView(_library);
+        view.Filter = item =>
+        {
+            string q = LibrarySearch.Text.Trim();
+            return q.Length == 0 || item is LibraryEntry e &&
+                   (e.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    e.Folder.Contains(q, StringComparison.OrdinalIgnoreCase));
+        };
+
+        _sessionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _sessionTimer.Tick += (_, _) => { _sessionTimer.Stop(); SaveSession(); };
+
+        Loaded += async (_, _) => await StartupAsync(initialFile);
+    }
+
+    private async Task StartupAsync(string? initialFile)
+    {
+        var previous = SessionStore.Load();
+        if (SessionStore.NeedsRecovery(previous))
+        {
+            int count = previous!.Entries.Count(e => File.Exists(e.Path));
+            var answer = MessageBox.Show(this,
+                $"AhsAnnotate did not close properly last time (crash or power cut).\n" +
+                $"Restore the previous library ({count} file(s)) with annotations?\n\n" +
+                "আগের library annotation-সহ ফিরিয়ে আনবেন?",
+                "Recover session", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes)
+            {
+                foreach (var e in previous.Entries.Where(e => File.Exists(e.Path)))
+                    _library.Add(new LibraryEntry { Path = e.Path, Page = e.Page, Visited = true });
+                UpdateLibraryTitle();
+                RefreshBadgesAsync();
+                var active = _library.FirstOrDefault(e =>
+                    string.Equals(e.Path, previous.ActivePath, StringComparison.OrdinalIgnoreCase))
+                    ?? _library.FirstOrDefault();
+                if (active != null) await ActivateEntryAsync(active);
+            }
+        }
+
+        SaveSession(); // running now: CleanShutdown = false until normal close
+
+        if (!string.IsNullOrEmpty(initialFile) && File.Exists(initialFile))
+            await AddPathsAsync(new[] { initialFile }, recursiveFolders: false, activate: true);
+    }
+
+    // ----- Session journal -----
+
+    private void SaveSession(bool cleanShutdown = false)
+    {
+        if (_activeEntry != null) _activeEntry.Page = _page;
+        SessionStore.Save(new SessionData
+        {
+            CleanShutdown = cleanShutdown,
+            ActivePath = _activeEntry?.Path,
+            Entries = _library.Select(e => new SessionEntry { Path = e.Path, Page = e.Page }).ToList()
+        });
+    }
+
+    private void ScheduleSessionSave()
+    {
+        _sessionTimer?.Stop();
+        _sessionTimer?.Start();
+    }
+
+    /// <summary>Final autosave + session write; called on close and on unhandled exceptions.</summary>
+    public void EmergencySave()
+    {
+        SaveCurrentSync();
+        SaveSession(cleanShutdown: false);
+    }
+
+    private void SaveCurrentSync()
+    {
+        if (_doc == null) return;
+        AnnotationStore.Save(_doc.SourcePath, _strokes);
+        if (_activeEntry != null)
+        {
+            _activeEntry.Page = _page;
+            _activeEntry.HasAnnotations = _strokes.Count > 0;
+        }
+    }
+
+    // ----- Import -----
+
+    private async Task AddPathsAsync(IEnumerable<string> paths, bool recursiveFolders, bool activate)
+    {
+        var pathList = paths.ToList();
+        var existing = _library.Select(e => e.Path).ToList();
+        SetBusy(true, "Importing...");
+        List<string> newFiles;
+        try
+        {
+            newFiles = await Task.Run(() =>
+                LibraryLogic.ExpandPaths(pathList, recursiveFolders, existing));
+        }
+        finally { SetBusy(false); }
+
+        var added = new List<LibraryEntry>();
+        foreach (string file in newFiles)
+        {
+            var entry = new LibraryEntry { Path = file };
+            _library.Add(entry);
+            added.Add(entry);
+        }
+        UpdateLibraryTitle();
+        RefreshBadgesAsync();
+        SaveSession();
+
+        if (activate)
+        {
+            // Activate the first newly added file, or the already-known one.
+            var target = added.FirstOrDefault()
+                ?? _library.FirstOrDefault(e => pathList.Any(p =>
+                    string.Equals(Path.GetFullPath(p), e.Path, StringComparison.OrdinalIgnoreCase)));
+            if (target != null) await ActivateEntryAsync(target);
+        }
+        else if (added.Count > 0 && _doc == null)
+        {
+            await ActivateEntryAsync(added[0]);
+        }
+    }
+
+    private void RefreshBadgesAsync()
+    {
+        var entries = _library.ToList();
+        _ = Task.Run(() =>
+        {
+            foreach (var entry in entries)
+            {
+                bool has = AnnotationStore.HasAnnotations(entry.Path);
+                Dispatcher.BeginInvoke(() => entry.HasAnnotations = has);
+            }
+        });
+    }
+
+    private void UpdateLibraryTitle()
+    {
+        LibraryTitle.Text = _library.Count == 0 ? "Library" : $"Library · {_library.Count} file(s)";
+        LibraryBtnText.Text = _library.Count == 0 ? "Library" : $"Library ({_library.Count})";
+    }
+
+    private async void ImportFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Import folder of PDFs / images" };
+        if (dialog.ShowDialog(this) != true) return;
+        bool recursive = RecursiveCheck.IsChecked == true;
+        int before = _library.Count;
+        await AddPathsAsync(new[] { dialog.FolderName }, recursive, activate: false);
+        int addedCount = _library.Count - before;
+        LibraryPanel.Visibility = Visibility.Visible;
+        MessageBox.Show(this,
+            addedCount > 0
+                ? $"Imported {addedCount} file(s). Library now holds {_library.Count} file(s)."
+                : "No new PDF/image files found in that folder.",
+            "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    // ----- Switching documents -----
+
+    private async Task ActivateEntryAsync(LibraryEntry entry)
+    {
+        if (ReferenceEquals(entry, _activeEntry) && _doc != null) return;
+        SaveCurrentSync(); // never lose the outgoing document's ink
+
+        SetBusy(true, "Opening " + entry.Name + "...");
+        try
+        {
+            var doc = await Task.Run(() =>
+            {
+                string ext = Path.GetExtension(entry.Path).ToLowerInvariant();
+                return ext == ".pdf"
+                    ? DocumentService.OpenPdf(entry.Path, File.ReadAllBytes(entry.Path), entry.Name)
+                    : DocumentService.OpenImage(entry.Path);
+            });
+
+            bool firstVisit = !entry.Visited;
+            entry.Visited = true;
+            _activeEntry = entry;
+            _doc = doc; // previous document's bytes are released here
+            _page = Math.Clamp(entry.Page, 0, doc.PageCount - 1);
+            _strokes = AnnotationStore.Load(entry.Path);
+            entry.HasAnnotations = _strokes.Count > 0;
+            _undo.Clear();
+            _redo.Clear();
+            _thumbCts?.Cancel();
+            _thumbsLoaded = false;
+
+            FileChip.Text = doc.DisplayName;
+            Title = doc.DisplayName + " — AhsAnnotate";
+            StartScreen.Visibility = Visibility.Collapsed;
+            ExportPdfBtn.IsEnabled = true;
+            ExportPngBtn.IsEnabled = true;
+            ThumbsPanel.Visibility = Visibility.Collapsed;
+            ClosePopovers();
+            BuildThumbnails();
+            UpdatePageUi();
+            UpdateUndoButtons();
+            SyncLibrarySelection();
+
+            Canvas.SetPage(null, doc.PageSizes[_page], CurrentPageStrokes());
+            if (firstVisit)
+            {
+                // First open of a document: Fit Width once. Later switches
+                // keep the user's zoom/position exactly (no refit).
+                _pendingFit = true;
+                if (Stage.ActualWidth > 0)
+                {
+                    _pendingFit = false;
+                    _ = Dispatcher.BeginInvoke(() => ApplyFit(ViewMode.FitWidth),
+                        System.Windows.Threading.DispatcherPriority.Loaded);
+                }
+            }
+            await RenderCurrentPageAsync();
+
+            // Suggestion banner when previous annotation came back.
+            RestoreBanner.Visibility =
+                _strokes.Count > 0 && !_fullscreen && !_bannerDismissed.Contains(entry.Path)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            SaveSession();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not open this file.\n\n" + ex.Message,
+                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { SetBusy(false); }
+    }
+
+    private void SyncLibrarySelection()
+    {
+        _suppressLibrarySelection = true;
+        LibraryList.SelectedItem = _activeEntry;
+        if (_activeEntry != null) LibraryList.ScrollIntoView(_activeEntry);
+        _suppressLibrarySelection = false;
+    }
+
+    private async void LibraryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressLibrarySelection) return;
+        if (LibraryList.SelectedItem is LibraryEntry entry)
+            await ActivateEntryAsync(entry);
+    }
+
+    private void Library_Click(object sender, RoutedEventArgs e)
+    {
+        LibraryPanel.Visibility = LibraryPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        if (LibraryPanel.Visibility == Visibility.Visible)
+            RefreshBadgesAsync();
+    }
+
+    private void LibrarySearch_TextChanged(object sender, TextChangedEventArgs e) =>
+        CollectionViewSource.GetDefaultView(_library).Refresh();
+
+    private async void LibraryRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string path }) return;
+        var entry = _library.FirstOrDefault(x =>
+            string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return;
+
+        bool wasActive = ReferenceEquals(entry, _activeEntry);
+        if (wasActive) SaveCurrentSync();
+        _library.Remove(entry);
+        UpdateLibraryTitle();
+        SaveSession();
+
+        if (wasActive)
+        {
+            _activeEntry = null;
+            _doc = null;
+            _strokes = new List<Models.Stroke>();
+            var next = _library.FirstOrDefault();
+            if (next != null)
+            {
+                await ActivateEntryAsync(next);
+            }
+            else
+            {
+                StartScreen.Visibility = Visibility.Visible;
+                FileChip.Text = "No file open";
+                Title = "AhsAnnotate";
+                ExportPdfBtn.IsEnabled = false;
+                ExportPngBtn.IsEnabled = false;
+                Canvas.SetPage(null, new Size(0, 0), Array.Empty<Models.Stroke>());
+                UpdatePageUi();
+            }
+        }
+    }
+
+    // ----- Restored-annotation banner -----
+
+    private void BannerExport_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreBanner.Visibility = Visibility.Collapsed;
+        if (_activeEntry != null) _bannerDismissed.Add(_activeEntry.Path);
+        ExportPdf_Click(sender, e);
+    }
+
+    private void BannerLater_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreBanner.Visibility = Visibility.Collapsed;
+        if (_activeEntry != null) _bannerDismissed.Add(_activeEntry.Path);
+    }
+
+    // ----- Batch export: one file at a time, never all in memory -----
+
+    private void BatchCancel_Click(object sender, RoutedEventArgs e) => _batchCts?.Cancel();
+
+    private async void ExportAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_library.Count == 0)
+        {
+            MessageBox.Show(this, "The library is empty. Add files or import a folder first.",
+                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dialog = new OpenFolderDialog { Title = "Export all annotated files to folder" };
+        if (dialog.ShowDialog(this) != true) return;
+        string outputFolder = dialog.FolderName;
+
+        SaveCurrentSync();
+        var entries = _library.ToList();
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int exported = 0, skipped = 0;
+        bool cancelled = false;
+        var failures = new List<string>();
+
+        _batchCts = new CancellationTokenSource();
+        var token = _batchCts.Token;
+        BatchOverlay.Visibility = Visibility.Visible;
+        ExportAllBtn.IsEnabled = false;
+        try
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (token.IsCancellationRequested) { cancelled = true; break; }
+                var entry = entries[i];
+                BatchText.Text = $"{i + 1} / {entries.Count} · {entry.Name}";
+                BatchBar.Value = entries.Count == 0 ? 100 : (double)i / entries.Count * 100;
+
+                bool isActive = ReferenceEquals(entry, _activeEntry);
+                if (!isActive && !AnnotationStore.HasAnnotations(entry.Path))
+                {
+                    skipped++;
+                    continue;
+                }
+                try
+                {
+                    string output = LibraryLogic.BatchOutputPath(outputFolder, entry.Path, claimed);
+                    var strokes = isActive ? _strokes.ToList() : null;
+                    await Task.Run(() =>
+                    {
+                        var docStrokes = strokes ?? AnnotationStore.Load(entry.Path);
+                        if (docStrokes.Count == 0)
+                            throw new InvalidOperationException("no annotations");
+                        string ext = Path.GetExtension(entry.Path).ToLowerInvariant();
+                        var doc = ext == ".pdf"
+                            ? DocumentService.OpenPdf(entry.Path, File.ReadAllBytes(entry.Path), entry.Name)
+                            : DocumentService.OpenImage(entry.Path);
+                        ExportService.ExportPdf(doc, docStrokes, output);
+                        // doc (with its bytes) goes out of scope here: one at a time.
+                    }, token);
+                    exported++;
+                }
+                catch (OperationCanceledException) { cancelled = true; break; }
+                catch (Exception ex)
+                {
+                    if (ex.Message == "no annotations") skipped++;
+                    else failures.Add($"{entry.Name}: {ex.Message}");
+                }
+                if (i % 50 == 49) GC.Collect(); // keep memory flat over 500+ files
+            }
+            BatchBar.Value = 100;
+        }
+        finally
+        {
+            BatchOverlay.Visibility = Visibility.Collapsed;
+            ExportAllBtn.IsEnabled = true;
+            _batchCts.Dispose();
+            _batchCts = null;
+        }
+
+        string summary =
+            $"Exported: {exported}\nSkipped (no annotation): {skipped}\nFailed: {failures.Count}\n\n" +
+            $"Folder: {outputFolder}";
+        if (failures.Count > 0)
+            summary += "\n\n" + string.Join("\n", failures.Take(12)) +
+                       (failures.Count > 12 ? $"\n... and {failures.Count - 12} more" : "");
+        if (cancelled)
+            summary = "Export cancelled.\n\n" + summary;
+        MessageBox.Show(this, summary, "Export all annotated",
+            MessageBoxButton.OK,
+            failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+    }
+
+    // ----- Go to slide / page slider -----
+
+    private void PageSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressSlider || _doc == null) return;
+        GoToPage((int)Math.Round(e.NewValue) - 1);
+    }
+
+    private void GoTo_Click(object sender, RoutedEventArgs e) => GoToFromBox(GoToBox.Text);
+
+    private void GoToBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { GoToFromBox(GoToBox.Text); e.Handled = true; }
+    }
+
+    private void GoToBig_Click(object sender, RoutedEventArgs e)
+    {
+        GoToFromBox(GoToBigBox.Text);
+        GoToOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void GoToBigBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { GoToBig_Click(sender, e); e.Handled = true; }
+        else if (e.Key == Key.Escape) { GoToOverlay.Visibility = Visibility.Collapsed; e.Handled = true; }
+    }
+
+    private void GoToCancel_Click(object sender, RoutedEventArgs e) =>
+        GoToOverlay.Visibility = Visibility.Collapsed;
+
+    private void ShowGoToOverlay()
+    {
+        if (_doc == null) return;
+        GoToLabel.Text = $"Go to slide (1–{_doc.PageCount})";
+        GoToBigBox.Text = (_page + 1).ToString();
+        GoToOverlay.Visibility = Visibility.Visible;
+        GoToBigBox.Focus();
+        GoToBigBox.SelectAll();
+    }
+
+    private void GoToFromBox(string text)
+    {
+        if (_doc == null) return;
+        if (int.TryParse(text.Trim(), out int page))
+            GoToPage(page - 1);
+    }
+}

@@ -22,6 +22,9 @@ public partial class MainWindow
     private readonly List<(Button Button, double Thickness)> _thicknessButtons = new();
     private readonly List<(Button Button, PenType Type)> _penTypeButtons = new();
 
+    private readonly List<(Button Button, ShapeKind Kind)> _shapeButtons = new();
+    private ShapeKind _shape = ShapeKind.Line;
+
     private string _color = "#FFDC2626";
     private double _thickness = 3.0;
     private PenType _penType = PenType.Fountain;
@@ -93,6 +96,41 @@ public partial class MainWindow
             PenTypePanel.Children.Add(button);
         }
 
+        var shapeLabels = new (ShapeKind Kind, string Label)[]
+        {
+            (ShapeKind.Line, "╱  Line"),
+            (ShapeKind.Arrow, "➔  Arrow"),
+            (ShapeKind.Rectangle, "▭  Rectangle"),
+            (ShapeKind.Ellipse, "⬭  Ellipse"),
+            (ShapeKind.Circle, "○  Circle"),
+            (ShapeKind.Triangle, "△  Triangle"),
+            (ShapeKind.RightTriangle, "◣  Right triangle"),
+            (ShapeKind.Axes, "⌖  Axes (x, y)"),
+        };
+        foreach (var (kind, label) in shapeLabels)
+        {
+            var button = new Button
+            {
+                Style = (Style)Application.Current.Resources["LabelButton"],
+                Content = label,
+                Margin = new Thickness(3),
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                ToolTip = "Drag on the page to draw; Shift constrains"
+            };
+            var captured = kind;
+            button.Click += (_, _) =>
+            {
+                _shape = captured;
+                Canvas.CurrentShape = captured;
+                SelectTool(ToolKind.Shapes, keepPopover: true);
+                UpdateShapeButtons();
+            };
+            _shapeButtons.Add((button, kind));
+            ShapePanel.Children.Add(button);
+        }
+        Canvas.CurrentShape = _shape;
+        UpdateShapeButtons();
+
         ThickSlider.Value = _thickness;
         ThickValue.Text = _thickness.ToString("0.#");
         Canvas.CurrentColor = _color;
@@ -130,7 +168,7 @@ public partial class MainWindow
         {
             _color = colorHex;
             Canvas.CurrentColor = colorHex;
-            if (_tool is ToolKind.Pointer or ToolKind.Eraser)
+            if (_tool is ToolKind.Pointer or ToolKind.Eraser or ToolKind.Select or ToolKind.Laser)
                 SelectTool(ToolKind.Pen);
             UpdateColorDots();
         };
@@ -197,16 +235,23 @@ public partial class MainWindow
         if (sender is not Button { Tag: string tag }) return;
         var tool = Enum.Parse<ToolKind>(tag);
 
-        // Clicking pen/eraser again opens its Note-style options popover.
-        if (tool == _tool && tool is ToolKind.Pen or ToolKind.Eraser)
+        // Clicking pen/eraser/shapes again opens its Note-style options popover.
+        if (tool == _tool && tool is ToolKind.Pen or ToolKind.Eraser or ToolKind.Shapes)
         {
-            var pop = tool == ToolKind.Pen ? PenPop : EraserPop;
+            var pop = tool switch
+            {
+                ToolKind.Pen => PenPop,
+                ToolKind.Eraser => EraserPop,
+                _ => ShapesPop
+            };
             bool wasOpen = pop.Visibility == Visibility.Visible;
             ClosePopovers();
             pop.Visibility = wasOpen ? Visibility.Collapsed : Visibility.Visible;
             return;
         }
         SelectTool(tool);
+        if (tool == ToolKind.Shapes)
+            ShapesPop.Visibility = Visibility.Visible; // choose shape / ruler first time
     }
 
     private void SelectTool(ToolKind tool, bool keepPopover = false)
@@ -216,13 +261,17 @@ public partial class MainWindow
         Canvas.Cursor = tool switch
         {
             ToolKind.Pointer => Cursors.Hand,
-            ToolKind.Eraser => Cursors.Cross,
+            ToolKind.Select => Cursors.Arrow,
             _ => Cursors.Cross
         };
+        if (tool != ToolKind.Select) Canvas.ClearSelection();
         SetToolButtonActive(PointerBtn, tool == ToolKind.Pointer);
         SetToolButtonActive(PenBtn, tool == ToolKind.Pen);
         SetToolButtonActive(HighlighterBtn, tool == ToolKind.Highlighter);
         SetToolButtonActive(EraserBtn, tool == ToolKind.Eraser);
+        SetToolButtonActive(SelectBtn, tool == ToolKind.Select);
+        SetToolButtonActive(ShapesBtn, tool == ToolKind.Shapes);
+        SetToolButtonActive(LaserBtn, tool == ToolKind.Laser);
         if (!keepPopover) ClosePopovers();
     }
 
@@ -253,7 +302,40 @@ public partial class MainWindow
     {
         PenPop.Visibility = Visibility.Collapsed;
         EraserPop.Visibility = Visibility.Collapsed;
+        ShapesPop.Visibility = Visibility.Collapsed;
         RadialCanvas.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateShapeButtons()
+    {
+        foreach (var (button, kind) in _shapeButtons)
+        {
+            bool active = kind == _shape;
+            button.Background = active
+                ? (Brush)Application.Current.Resources["AccentBrush"]
+                : (Brush)Application.Current.Resources["PanelAltBrush"];
+            button.Foreground = Brushes.White;
+        }
+    }
+
+    // ----- Geometry overlays + laser (Note 3 inspired; overlays never exported) -----
+
+    private void Ruler_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas.RulerVisible = !Canvas.RulerVisible;
+        SetToolButtonActive(RulerBtn, Canvas.RulerVisible);
+    }
+
+    private void Protractor_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas.ProtractorVisible = !Canvas.ProtractorVisible;
+        SetToolButtonActive(ProtractorBtn, Canvas.ProtractorVisible);
+    }
+
+    private void Laser_Click(object sender, RoutedEventArgs e)
+    {
+        SelectTool(ToolKind.Laser);
+        ClosePopovers();
     }
 
     // ----- Air Command-style radial quick menu -----
@@ -284,6 +366,8 @@ public partial class MainWindow
             ("IconHighlighter", "Highlighter", () => SelectTool(ToolKind.Highlighter)),
             ("IconEraser", "Eraser", () => SelectTool(ToolKind.Eraser)),
             ("IconPointer", "Pointer zoom", () => SelectTool(ToolKind.Pointer)),
+            ("IconSelect", "Select / move ink", () => SelectTool(ToolKind.Select)),
+            ("IconShapes", "Shapes", () => { SelectTool(ToolKind.Shapes); ShapesPop.Visibility = Visibility.Visible; }),
             ("IconUndo", "Undo", () => Undo_Click(this, new RoutedEventArgs())),
             ("IconNext", "Next page", () => GoToPage(_page + 1)),
         };

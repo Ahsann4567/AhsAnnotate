@@ -62,6 +62,12 @@ public static class ExportService
             int alpha = (int)Math.Round(a * stroke.EffectiveOpacity);
             var color = XColor.FromArgb(alpha, r, g, b);
 
+            if (stroke.IsShape)
+            {
+                DrawShapePdf(gfx, stroke, color);
+                continue;
+            }
+
             if (stroke.Points.Count == 1)
             {
                 double d = Math.Max(1, stroke.Width);
@@ -88,6 +94,21 @@ public static class ExportService
                 }
             }
         }
+    }
+
+    /// <summary>Vector shape drawing for PDF export (line/arrow/rect/ellipse/triangle/axes).</summary>
+    private static void DrawShapePdf(XGraphics gfx, Stroke shape, XColor color)
+    {
+        var pen = MakePen(color, shape.Width);
+        if (shape.Kind is ShapeKind.Ellipse or ShapeKind.Circle)
+        {
+            var (cx, cy, rx, ry) = ShapeGeometry.EllipseParams(shape);
+            if (rx > 0 && ry > 0)
+                gfx.DrawEllipse(pen, cx - rx, cy - ry, rx * 2, ry * 2);
+            return;
+        }
+        foreach (var seg in ShapeGeometry.Segments(shape))
+            gfx.DrawLine(pen, seg.X1, seg.Y1, seg.X2, seg.Y2);
     }
 
     private static XPen MakePen(XColor color, double width) =>
@@ -129,6 +150,30 @@ public static class ExportService
         brush.Freeze();
 
         Point Map(InkPoint p) => new(p.X * scale, p.Y * scale);
+
+        if (stroke.IsShape)
+        {
+            var shapePen = new Pen(brush, Math.Max(0.25, stroke.Width * scale))
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            shapePen.Freeze();
+            if (stroke.Kind is ShapeKind.Ellipse or ShapeKind.Circle)
+            {
+                var (cx, cy, rx, ry) = ShapeGeometry.EllipseParams(stroke);
+                if (rx > 0 && ry > 0)
+                    dc.DrawEllipse(null, shapePen, new Point(cx * scale, cy * scale), rx * scale, ry * scale);
+            }
+            else
+            {
+                foreach (var seg in ShapeGeometry.Segments(stroke))
+                    dc.DrawLine(shapePen, new Point(seg.X1 * scale, seg.Y1 * scale),
+                                new Point(seg.X2 * scale, seg.Y2 * scale));
+            }
+            return;
+        }
 
         if (stroke.Points.Count == 1)
         {

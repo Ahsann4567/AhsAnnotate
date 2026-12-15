@@ -32,32 +32,74 @@ both sides. AhsAnnotate breaks that limitation:
 
 ## Features
 
-- Open **PDF** files and **images** (PNG, JPG, BMP, GIF, WebP) — file dialog,
-  drag and drop, or command-line argument. Fully self-contained: AhsAnnotate
-  never requires any other software to be installed.
+### Library — 500+ files
+- Open **many PDFs/images at once** (multi-select dialog, drag and drop files
+  or folders), or **Import folder** (optionally including subfolders).
+  No hard cap: the library comfortably holds **500+ files**.
+- **Library panel** (`Ctrl+L`): searchable, virtualized list with an
+  "✎ annotated" badge per file; click to switch documents, ✕ to remove.
+  Only the active document is held in memory — the rest are path-only
+  sessions, so 500 files cost almost no RAM. Switching autosaves first.
+- **Export all annotated**: pick an output folder and every annotated file
+  is exported as `<name>-annotated.pdf`, one at a time (load → export →
+  release), with progress, cancel, and an exported/skipped/failed summary.
+
+### Annotating
+- Open **PDF** files and **images** (PNG, JPG, BMP, GIF, WebP). Fully
+  self-contained: AhsAnnotate never requires any other software.
 - View modes: **Fit Width**, **Fit Page**, **Free Zoom**, plus manual zoom
   − / % / + in the toolbar, Ctrl+mouse-wheel zoom anchored at the cursor,
-  wheel scroll, middle-mouse pan.
+  middle-mouse pan. Portrait A4 still opens Fit Width, filling the screen.
+- **Mouse wheel**: scrolls through a tall page first; at the top/bottom
+  edge the next notch changes the slide (with a cooldown so one flick
+  doesn't skip slides). If the whole page fits, wheel changes slide
+  directly. `Shift+wheel` always changes slide. Slide changer: prev/next,
+  slide-count thumbnail toggle, page slider, and go-to-slide (`Ctrl+G`).
+- **Movement lock** (toolbar, `K`): **Free** → **Vertical only** (page moves
+  up/down, never left/right) → **Locked** (page fixed). Fullscreen defaults
+  to Vertical only, so a hand/touch drag slides the page smoothly up and
+  down while it stays horizontally centred exactly as positioned.
+  One-finger touch pans with inertia and never draws; stylus still draws.
 - Floating bottom-centre **toolbar** (draggable): pointer, pen, highlighter,
-  eraser, 5 ink colours, 3 pen thicknesses, undo/redo, zoom, page
-  previous/next, slide count, fullscreen toggle.
+  eraser, **select**, **shapes**, 5 ink colours, 3 pen thicknesses,
+  undo/redo, zoom, page previous/next, slide count, movement lock,
+  fullscreen toggle.
+- **Select tool** (`S`): drag a box around annotations, drag inside to move
+  them, drag the corner handle to resize, `Delete` removes them — ideal
+  with the page Locked, so the background stays fixed while only the ink
+  moves. Undo/redo cover move/resize/delete.
 - **Note-style pen options** (click the pen again): Fountain, Brush, Pencil
   and Marker pen types, thickness slider, 10-colour palette. Stylus pressure
   is supported for fountain/brush/pencil.
+- **Shapes for maths/geometry** (`T`, Note 3 inspired): straight line,
+  arrow, rectangle, ellipse, circle (centre + radius), triangle, right
+  triangle, and coordinate axes. Drag to draw with live preview;
+  `Shift` constrains to square/circle/45°. Shapes are stored in page
+  coordinates and exported as vectors.
+- **Ruler overlay** (cm/inch ticks + angle readout): drag to move, ⟳ handle
+  or mouse wheel over it to rotate; pen strokes starting near its edge snap
+  to a straight line along the edge. **Protractor overlay** with degree
+  ticks. Overlays are never exported.
+- **Laser pointer** (`L`): fading trail for presenting, never saved.
 - **Eraser options**: stroke eraser and clear-all-ink for the page.
-- **Air Command-style radial quick menu**: right-click with a drawing tool to
-  switch tools, undo, or jump to the next page without reaching for the toolbar.
-- **Slide list on demand**: click the slide count (e.g. `3 / 24`) to show page
-  thumbnails, click it again to hide them — works in fullscreen too.
-- **Autosave**: your ink is saved automatically per file and restored when you
-  reopen it (`%AppData%\AhsAnnotate\annotations\`).
-- **Export annotated PDF**: a new PDF with the original pages preserved and
-  your strokes drawn on top as crisp vector lines (highlighter transparency
-  included). `Ctrl+Shift+E`.
-- **Export page as PNG** for sharing a single annotated page.
+- **Air Command-style radial quick menu**: right-click with a drawing tool.
+
+### Autosave, crash recovery, export
+- **Strong autosave**: ink is saved ~150 ms after every stroke, shape,
+  erase, undo or move, atomically (tmp + replace) with the previous good
+  copy kept as `.bak`; a corrupt autosave falls back to the backup.
+- **Crash recovery**: a session journal remembers the library, active file
+  and page. If AhsAnnotate or the PC crashes, next startup offers to restore
+  the previous library with annotations. Opening a file whose annotation
+  came back shows a suggestion banner: export the annotated PDF now, or Later.
+- **Export annotated PDF**: original pages preserved, strokes and shapes
+  drawn on top as crisp vectors (highlighter transparency included).
+  `Ctrl+Shift+E`. **Export page as PNG** for a single annotated page.
 - Keyboard shortcuts: `V` pointer, `P` pen, `H` highlighter, `E` eraser,
-  `Ctrl+Z` / `Ctrl+Y` undo/redo, `PageUp`/`PageDown` and `←`/`→` pages,
-  `+`/`−` zoom, `F11` fullscreen, `Esc` exit/close, `Ctrl+O` open.
+  `S` select, `T` shapes, `L` laser, `K` movement lock, `Delete` delete
+  selection, `Ctrl+Z` / `Ctrl+Y` undo/redo, `PageUp`/`PageDown` and
+  `←`/`→` pages, `Ctrl+G` go to slide, `Ctrl+L` library, `+`/`−` zoom,
+  `F11` fullscreen, `Esc` exit/close, `Ctrl+O` open.
 - Per-monitor DPI awareness: sharp on 1080p, 4K and mixed-DPI setups.
 - Mouse, touch and stylus input.
 
@@ -108,7 +150,7 @@ See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 ## Roadmap
 
 - Screen annotation overlay (draw over any app)
-- Shapes, arrows, text boxes and laser pointer
+- Text boxes
 - Two-page / continuous scroll view
 - PPTX support only if a self-contained renderer becomes viable;
   AhsAnnotate will never require PowerPoint or LibreOffice.

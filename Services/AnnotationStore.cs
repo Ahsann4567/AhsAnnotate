@@ -10,6 +10,10 @@ namespace AhsAnnotate.Services;
 /// Autosaves annotations as JSON under %AppData%/AhsAnnotate/annotations/,
 /// keyed by the identity (full path + size + last-write time) of the source
 /// file, so reopening the same file restores its ink.
+///
+/// Writes are atomic (tmp file + move) and the previous good copy is kept as
+/// a .bak sibling; Load falls back to .bak if the main JSON is corrupt, so a
+/// crash or power cut mid-save cannot lose earlier annotation work.
 /// </summary>
 public static class AnnotationStore
 {
@@ -31,38 +35,78 @@ public static class AnnotationStore
         return Convert.ToHexString(hash)[..32].ToLowerInvariant();
     }
 
-    private static string PathFor(string sourcePath) =>
-        Path.Combine(AnnotationsDir, FileIdentity(sourcePath) + ".json");
+    public static string PathFor(string sourcePath) => PathFor(AnnotationsDir, sourcePath);
 
-    public static List<Stroke> Load(string sourcePath)
+    public static string PathFor(string annotationsDir, string sourcePath) =>
+        Path.Combine(annotationsDir, FileIdentity(sourcePath) + ".json");
+
+    public static List<Stroke> Load(string sourcePath) => Load(AnnotationsDir, sourcePath);
+
+    public static List<Stroke> Load(string annotationsDir, string sourcePath)
     {
-        try
+        string file;
+        try { file = PathFor(annotationsDir, sourcePath); }
+        catch { return new List<Stroke>(); }
+
+        foreach (string candidate in new[] { file, file + ".bak" })
         {
-            string file = PathFor(sourcePath);
-            if (!File.Exists(file)) return new List<Stroke>();
-            var doc = JsonSerializer.Deserialize<AnnotationDocument>(File.ReadAllText(file), JsonOptions);
-            return doc?.Strokes ?? new List<Stroke>();
+            try
+            {
+                if (!File.Exists(candidate)) continue;
+                var doc = JsonSerializer.Deserialize<AnnotationDocument>(File.ReadAllText(candidate), JsonOptions);
+                if (doc?.Strokes != null) return doc.Strokes;
+            }
+            catch
+            {
+                // Corrupt main copy: fall through to the .bak copy.
+            }
         }
-        catch
-        {
-            // A corrupt autosave must never block opening the document.
-            return new List<Stroke>();
-        }
+        // A corrupt autosave must never block opening the document.
+        return new List<Stroke>();
     }
 
-    public static void Save(string sourcePath, IReadOnlyCollection<Stroke> strokes)
+    /// <summary>
+    /// Cheap badge check for the library list: true when an autosave exists
+    /// and contains at least one stroke. Avoids deserialising 500 files.
+    /// </summary>
+    public static bool HasAnnotations(string sourcePath) => HasAnnotations(AnnotationsDir, sourcePath);
+
+    public static bool HasAnnotations(string annotationsDir, string sourcePath)
     {
         try
         {
-            Directory.CreateDirectory(AnnotationsDir);
+            string file = PathFor(annotationsDir, sourcePath);
+            foreach (string candidate in new[] { file, file + ".bak" })
+            {
+                if (!File.Exists(candidate)) continue;
+                // Our serializer writes ..."Strokes":[{...}] for non-empty ink.
+                string text = File.ReadAllText(candidate);
+                if (text.Contains("\"Strokes\":[{", StringComparison.Ordinal)) return true;
+            }
+        }
+        catch { /* badge is best-effort */ }
+        return false;
+    }
+
+    public static void Save(string sourcePath, IReadOnlyCollection<Stroke> strokes) =>
+        Save(AnnotationsDir, sourcePath, strokes);
+
+    public static void Save(string annotationsDir, string sourcePath, IReadOnlyCollection<Stroke> strokes)
+    {
+        try
+        {
+            Directory.CreateDirectory(annotationsDir);
             var doc = new AnnotationDocument
             {
                 SourcePath = Path.GetFullPath(sourcePath),
                 Strokes = strokes.ToList()
             };
-            string file = PathFor(sourcePath);
+            string file = PathFor(annotationsDir, sourcePath);
             string tmp = file + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(doc, JsonOptions));
+            // Keep the previous good copy as .bak before replacing it.
+            if (File.Exists(file))
+                File.Copy(file, file + ".bak", overwrite: true);
             File.Move(tmp, file, overwrite: true);
         }
         catch

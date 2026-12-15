@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using AhsAnnotate.Controls;
 using AhsAnnotate.Models;
 using AhsAnnotate.Services;
 using Microsoft.Win32;
@@ -39,7 +40,9 @@ public partial class MainWindow : Window
     private bool _thumbsLoaded;
     private bool _suppressThumbSelection;
 
-    private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed);
+    /// <summary>Undo unit: added/removed strokes plus select-tool transforms.</summary>
+    private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed,
+                                    List<TransformItem>? Transforms = null);
 
     public MainWindow(string? initialFile)
     {
@@ -48,17 +51,19 @@ public partial class MainWindow : Window
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
         _renderTimer.Tick += (_, _) => { _renderTimer.Stop(); _ = RenderCurrentPageAsync(); };
 
-        _autosaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        // Strong autosave: at most ~150 ms after every ink change.
+        _autosaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _autosaveTimer.Tick += (_, _) =>
         {
             _autosaveTimer.Stop();
-            if (_doc != null) AnnotationStore.Save(_doc.SourcePath, _strokes);
+            SaveCurrentSync();
         };
 
         BuildToolbar();
         SelectTool(ToolKind.Pen);
         UpdateSegButtons();
         UpdateUndoButtons();
+        UpdateLockButton();
 
         Canvas.ViewChanged += (_, _) =>
         {
@@ -85,6 +90,20 @@ public partial class MainWindow : Window
             RefreshCanvasStrokes();
             ScheduleAutosave();
         };
+        Canvas.SelectionTransformed += items =>
+        {
+            PushUndo(new UndoEntry(new(), new(), items));
+            RefreshCanvasStrokes();
+            ScheduleAutosave();
+        };
+        Canvas.PageChangeRequested += direction =>
+        {
+            if (_doc == null) return;
+            int target = _page + direction;
+            if (target < 0 || target >= _doc.PageCount) return;
+            GoToPage(target);
+            Canvas.SetPageEntryOffset(direction); // reading flow for wheel slide change
+        };
         Canvas.RadialMenuRequested += ShowRadialMenu;
 
         Stage.SizeChanged += (_, _) =>
@@ -97,8 +116,7 @@ public partial class MainWindow : Window
             // Any other resize deliberately does NOT refit the page.
         };
 
-        if (!string.IsNullOrEmpty(initialFile) && File.Exists(initialFile))
-            Loaded += async (_, _) => await OpenFileAsync(initialFile);
+        InitLibrary(initialFile);
     }
 
     // ----- Document open / pages -----
@@ -107,73 +125,12 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Open PDF or image",
+            Title = "Open PDFs or images (select many)",
+            Multiselect = true,
             Filter = "PDF and images|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF files|*.pdf|Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|All files|*.*"
         };
-        if (dialog.ShowDialog(this) == true)
-            await OpenFileAsync(dialog.FileName);
-    }
-
-    private async Task OpenFileAsync(string path)
-    {
-        if (!DocumentService.IsSupported(path))
-        {
-            MessageBox.Show(this,
-                "AhsAnnotate opens PDF and image files (PNG, JPG, BMP, GIF, WebP).\n\n" +
-                "শুধু PDF আর ছবির ফাইল খোলা যাবে।",
-                "Unsupported file", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        SetBusy(true, "Opening " + Path.GetFileName(path) + "...");
-        try
-        {
-            var doc = await Task.Run(() =>
-            {
-                string ext = Path.GetExtension(path).ToLowerInvariant();
-                return ext == ".pdf"
-                    ? DocumentService.OpenPdf(path, File.ReadAllBytes(path), Path.GetFileName(path))
-                    : DocumentService.OpenImage(path);
-            });
-
-            _doc = doc;
-            _page = 0;
-            _strokes = AnnotationStore.Load(path);
-            _undo.Clear();
-            _redo.Clear();
-            _thumbCts?.Cancel();
-            _thumbsLoaded = false;
-
-            FileChip.Text = doc.DisplayName;
-            Title = doc.DisplayName + " — AhsAnnotate";
-            StartScreen.Visibility = Visibility.Collapsed;
-            ExportPdfBtn.IsEnabled = true;
-            ExportPngBtn.IsEnabled = true;
-            ThumbsPanel.Visibility = Visibility.Collapsed;
-            ClosePopovers();
-            BuildThumbnails();
-            UpdatePageUi();
-            UpdateUndoButtons();
-
-            Canvas.SetPage(null, doc.PageSizes[0], CurrentPageStrokes());
-            _pendingFit = true;
-            if (Stage.ActualWidth > 0)
-            {
-                _pendingFit = false;
-                // Let layout settle, then Fit Width once (the default view).
-                _ = Dispatcher.BeginInvoke(() => ApplyFit(ViewMode.FitWidth), DispatcherPriority.Loaded);
-            }
-            await RenderCurrentPageAsync();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "Could not open this file.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
+        if (dialog.ShowDialog(this) == true && dialog.FileNames.Length > 0)
+            await AddPathsAsync(dialog.FileNames, recursiveFolders: false, activate: true);
     }
 
     private List<Stroke> CurrentPageStrokes() => _strokes.Where(s => s.Page == _page).ToList();
@@ -186,15 +143,21 @@ public partial class MainWindow : Window
         page = Math.Clamp(page, 0, _doc.PageCount - 1);
         if (page == _page) return;
         _page = page;
+        if (_activeEntry != null) _activeEntry.Page = page;
         // Zoom and position stay exactly as the user left them.
         Canvas.SetPage(null, _doc.PageSizes[_page], CurrentPageStrokes());
         UpdatePageUi();
+        ScheduleSessionSave();
         _ = RenderCurrentPageAsync();
     }
 
     private void UpdatePageUi()
     {
         CountBtn.Content = _doc == null ? "– / –" : $"{_page + 1} / {_doc.PageCount}";
+        _suppressSlider = true;
+        PageSlider.Maximum = Math.Max(1, _doc?.PageCount ?? 1);
+        PageSlider.Value = _page + 1;
+        _suppressSlider = false;
         if (ThumbsList.Items.Count > _page)
         {
             _suppressThumbSelection = true;
@@ -209,6 +172,7 @@ public partial class MainWindow : Window
 
     private void Count_Click(object sender, RoutedEventArgs e)
     {
+        // Slide count toggles the thumbnail list (with slider + go-to box).
         bool show = ThumbsPanel.Visibility != Visibility.Visible;
         ThumbsPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show) _ = LoadThumbnailsAsync();
@@ -298,7 +262,7 @@ public partial class MainWindow : Window
         catch { /* thumbnails are decorative */ }
     }
 
-    // ----- View modes / zoom / fullscreen -----
+    // ----- View modes / zoom / lock / fullscreen -----
 
     private void ApplyFit(ViewMode mode)
     {
@@ -333,15 +297,48 @@ public partial class MainWindow : Window
     private static void SetSeg(Button button, bool active)
     {
         button.Background = active
-            ? (System.Windows.Media.Brush)Application.Current.Resources["AccentBrush"]
-            : System.Windows.Media.Brushes.Transparent;
+            ? (Brush)Application.Current.Resources["AccentBrush"]
+            : Brushes.Transparent;
         button.Foreground = active
-            ? System.Windows.Media.Brushes.White
-            : (System.Windows.Media.Brush)Application.Current.Resources["MutedBrush"];
+            ? Brushes.White
+            : (Brush)Application.Current.Resources["MutedBrush"];
     }
 
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => Canvas.ZoomCenter(1.25);
     private void ZoomOut_Click(object sender, RoutedEventArgs e) => Canvas.ZoomCenter(0.8);
+
+    private void Lock_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas.LockMode = Canvas.LockMode switch
+        {
+            MoveLock.Free => MoveLock.VerticalOnly,
+            MoveLock.VerticalOnly => MoveLock.Locked,
+            _ => MoveLock.Free
+        };
+        UpdateLockButton();
+    }
+
+    private void SetLockMode(MoveLock mode)
+    {
+        Canvas.LockMode = mode;
+        UpdateLockButton();
+    }
+
+    private void UpdateLockButton()
+    {
+        var (icon, tip) = Canvas.LockMode switch
+        {
+            MoveLock.VerticalOnly => ("IconVertical",
+                "Movement: Vertical only — page moves up/down, never left/right. Click for Locked (K)"),
+            MoveLock.Locked => ("IconLock",
+                "Movement: Locked — page fixed; move/resize annotations with Select (S). Click for Free (K)"),
+            _ => ("IconUnlock",
+                "Movement: Free — click for Vertical only (K)")
+        };
+        LockIcon.Data = (Geometry)Application.Current.Resources[icon];
+        LockBtn.ToolTip = tip;
+        SetToolButtonActive(LockBtn, Canvas.LockMode != MoveLock.Free);
+    }
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
 
@@ -355,6 +352,8 @@ public partial class MainWindow : Window
             _topBarHeight = TopBar.ActualHeight;
 
             ThumbsPanel.Visibility = Visibility.Collapsed;
+            LibraryPanel.Visibility = Visibility.Collapsed;
+            RestoreBanner.Visibility = Visibility.Collapsed;
             ClosePopovers();
             TopBar.Visibility = Visibility.Collapsed;
             // Stage grows upward by the top-bar height; compensate so the page
@@ -365,6 +364,11 @@ public partial class MainWindow : Window
             ResizeMode = ResizeMode.NoResize;
             WindowState = WindowState.Maximized;
             _fullscreen = true;
+
+            // Fullscreen: page moves up/down only, never left/right —
+            // unless the user deliberately chose Locked.
+            if (Canvas.LockMode != MoveLock.Locked)
+                SetLockMode(MoveLock.VerticalOnly);
         }
         else
         {
@@ -374,6 +378,9 @@ public partial class MainWindow : Window
             TopBar.Visibility = Visibility.Visible;
             Canvas.ShiftOffset(0, -_topBarHeight);
             _fullscreen = false;
+
+            if (Canvas.LockMode != MoveLock.Locked)
+                SetLockMode(MoveLock.Free);
         }
         SetToolButtonActive(FullscreenBtn, _fullscreen);
     }
@@ -452,6 +459,12 @@ public partial class MainWindow : Window
         var entry = _undo.Pop();
         foreach (var s in entry.Added) _strokes.Remove(s);
         foreach (var s in entry.Removed) _strokes.Add(s);
+        if (entry.Transforms != null)
+            foreach (var t in entry.Transforms)
+            {
+                t.Stroke.Points = t.Before.Select(p => p.Clone()).ToList();
+                t.Stroke.Width = t.WidthBefore;
+            }
         _redo.Push(entry);
         RefreshCanvasStrokes();
         UpdateUndoButtons();
@@ -464,6 +477,12 @@ public partial class MainWindow : Window
         var entry = _redo.Pop();
         foreach (var s in entry.Removed) _strokes.Remove(s);
         foreach (var s in entry.Added) _strokes.Add(s);
+        if (entry.Transforms != null)
+            foreach (var t in entry.Transforms)
+            {
+                t.Stroke.Points = t.After.Select(p => p.Clone()).ToList();
+                t.Stroke.Width = t.WidthAfter;
+            }
         _undo.Push(entry);
         RefreshCanvasStrokes();
         UpdateUndoButtons();
@@ -484,8 +503,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (_doc != null)
-            AnnotationStore.Save(_doc.SourcePath, _strokes);
+        SaveCurrentSync();
+        SaveSession(cleanShutdown: true); // normal close: no recovery prompt next time
         base.OnClosing(e);
     }
 
@@ -493,6 +512,9 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Don't steal keys while typing in search / go-to boxes.
+        if (Keyboard.FocusedElement is TextBox) return;
+
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         bool sliderFocused = Keyboard.FocusedElement is Slider;
@@ -502,6 +524,22 @@ public partial class MainWindow : Window
             case Key.V when !ctrl: SelectTool(ToolKind.Pointer); break;
             case Key.P when !ctrl: SelectTool(ToolKind.Pen); break;
             case Key.H when !ctrl: SelectTool(ToolKind.Highlighter); break;
+            case Key.S when !ctrl: SelectTool(ToolKind.Select); break;
+            case Key.T when !ctrl: SelectTool(ToolKind.Shapes); break;
+            case Key.L when ctrl: Library_Click(this, e); break;
+            case Key.L when !ctrl: SelectTool(ToolKind.Laser); break;
+            case Key.K when !ctrl: Lock_Click(this, e); break;
+            case Key.G when ctrl: ShowGoToOverlay(); break;
+            case Key.Delete when Canvas.HasSelection:
+            {
+                var removed = Canvas.SelectedStrokes.ToList();
+                foreach (var s in removed) _strokes.Remove(s);
+                Canvas.ClearSelection();
+                PushUndo(new UndoEntry(new(), removed));
+                RefreshCanvasStrokes();
+                ScheduleAutosave();
+                break;
+            }
             case Key.E when ctrl && shift: ExportPdf_Click(this, e); break;
             case Key.E when !ctrl: SelectTool(ToolKind.Eraser); break;
             case Key.O when ctrl: Open_Click(this, e); break;
@@ -521,11 +559,17 @@ public partial class MainWindow : Window
                 if (RadialCanvas.Visibility == Visibility.Visible ||
                     PenPop.Visibility == Visibility.Visible ||
                     EraserPop.Visibility == Visibility.Visible ||
-                    ThumbsPanel.Visibility == Visibility.Visible)
+                    ShapesPop.Visibility == Visibility.Visible ||
+                    ThumbsPanel.Visibility == Visibility.Visible ||
+                    LibraryPanel.Visibility == Visibility.Visible ||
+                    GoToOverlay.Visibility == Visibility.Visible)
                 {
                     ClosePopovers();
                     ThumbsPanel.Visibility = Visibility.Collapsed;
+                    LibraryPanel.Visibility = Visibility.Collapsed;
+                    GoToOverlay.Visibility = Visibility.Collapsed;
                 }
+                else if (Canvas.HasSelection) Canvas.ClearSelection();
                 else if (_fullscreen) ToggleFullscreen();
                 break;
             default: return;
@@ -542,8 +586,9 @@ public partial class MainWindow : Window
 
     private async void Window_Drop(object sender, DragEventArgs e)
     {
+        // Many files and/or folders at once.
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            await OpenFileAsync(files[0]);
+            await AddPathsAsync(files, RecursiveCheck.IsChecked == true, activate: true);
     }
 
     private void SetBusy(bool busy, string? text = null)
