@@ -70,22 +70,19 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="28" Height="28" CornerRadius="8">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#4F46E5" Offset="0"/>
-                                <GradientStop Color="#0D9488" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <TextBlock Text="An" Foreground="White" FontWeight="Bold" FontSize="13"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <Image Source="Assets/icon.png" Width="30" Height="30"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.2.6" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.3.0" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -108,7 +105,19 @@
                     </Border>
                 </StackPanel>
 
-                <Border Grid.Column="3" Background="{StaticResource PanelAltBrush}"
+                <Button x:Name="AddPageBtn" Grid.Column="3" Style="{StaticResource LabelButton}"
+                        Margin="10,0,0,0" IsEnabled="False"
+                        ToolTip="Add a blank page after this one, matching the slide colour (Ctrl+Shift+N)"
+                        Click="AddPage_Click">
+                    <TextBlock Text="＋ Page"/>
+                </Button>
+                <Button x:Name="DeletePageBtn" Grid.Column="4" Style="{StaticResource LabelButton}"
+                        Margin="8,0,0,0" IsEnabled="False"
+                        ToolTip="Delete this page — original or added (Ctrl+Delete). Ctrl+Z brings it back."
+                        Click="DeletePage_Click">
+                    <TextBlock Text="Delete page"/>
+                </Button>
+                <Border Grid.Column="5" Background="{StaticResource PanelAltBrush}"
                         BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
                         CornerRadius="16" Padding="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
@@ -121,7 +130,7 @@
                     </StackPanel>
                 </Border>
 
-                <Button Grid.Column="5" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
+                <Button Grid.Column="8" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
                         ToolTip="Open PDFs or images — select many at once (Ctrl+O)" Click="Open_Click">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconOpen}" Width="15" Height="15" Stretch="Uniform"
@@ -130,7 +139,7 @@
                         <TextBlock Text="Open" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ExportPdfBtn" Grid.Column="6" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
+                <Button x:Name="ExportPdfBtn" Grid.Column="9" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
                         ToolTip="Export annotated PDF (Ctrl+Shift+E)" Click="ExportPdf_Click" IsEnabled="False">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconExport}" Width="15" Height="15" Stretch="Uniform"
@@ -140,11 +149,11 @@
                         <TextBlock Text="Export PDF" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="ExportPngBtn" Grid.Column="7" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
+                <Button x:Name="ExportPngBtn" Grid.Column="10" Style="{StaticResource LabelButton}" Margin="8,0,0,0"
                         ToolTip="Export current page as PNG" Click="ExportPng_Click" IsEnabled="False">
                     <TextBlock Text="PNG"/>
                 </Button>
-                <Button x:Name="LibraryBtn" Grid.Column="4" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
+                <Button x:Name="LibraryBtn" Grid.Column="7" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
                         ToolTip="Document library — 500+ PDFs (Ctrl+L)" Click="Library_Click">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconLibrary}" Width="15" Height="15" Stretch="Uniform"
@@ -153,17 +162,33 @@
                         <TextBlock x:Name="LibraryBtnText" Text="Library" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="CheckUpdatesBtn" Grid.Column="8" Style="{StaticResource LabelButton}"
+                <Button x:Name="CheckUpdatesBtn" Grid.Column="11" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0" ToolTip="Check for updates" Click="CheckUpdates_Click">
                     <TextBlock Text="Update"/>
                 </Button>
-                <Button x:Name="ShortcutBtn" Grid.Column="9" Style="{StaticResource LabelButton}"
+                <Button x:Name="ShortcutBtn" Grid.Column="12" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0"
                         ToolTip="Create/repair Desktop shortcut + PDF Open with"
                         Click="Shortcut_Click">
                     <TextBlock Text="Shortcut"/>
                 </Button>
-                <Button Grid.Column="10" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
+                <Button x:Name="AboutBtn" Grid.Column="13" Style="{StaticResource LabelButton}"
+                        Margin="8,0,0,0" ToolTip="About AhsAnnotate" Click="About_Click">
+                    <TextBlock Text="About"/>
+                </Button>
+                <Button x:Name="ClockBtn" Grid.Column="14" Style="{StaticResource LabelButton}"
+                        Margin="8,0,0,0"
+                        ToolTip="Clock on/off — shows the time top-right, also in fullscreen"
+                        Click="Clock_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconClock}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Fill="Transparent"/>
+                        <TextBlock x:Name="ClockBtnText" Text="Clock: On" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="15" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
                         ToolTip="Fullscreen (F11)" Click="Fullscreen_Click">
                     <Path Data="{StaticResource IconFullscreen}" Width="17" Height="17" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -188,16 +213,9 @@
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="20" Padding="44,36">
                 <StackPanel HorizontalAlignment="Center">
-                    <Border Width="64" Height="64" CornerRadius="18" HorizontalAlignment="Center">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#4F46E5" Offset="0"/>
-                                <GradientStop Color="#0D9488" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <TextBlock Text="An" Foreground="White" FontWeight="Bold" FontSize="30"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <Image Source="Assets/icon.png" Width="84" Height="84"
+                           HorizontalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}" FontSize="28"
                                FontWeight="Bold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
                     <TextBlock Text="Your page. Your zoom. Your ink."
@@ -214,6 +232,9 @@
                         <Button Style="{StaticResource LabelButton}" Content="Desktop shortcut"
                                 Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="Shortcut_Click"
                                 ToolTip="Create Desktop shortcut + PDF Open with"/>
+                        <Button Style="{StaticResource LabelButton}" Content="About"
+                                Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="About_Click"
+                                ToolTip="About AhsAnnotate and its creator"/>
                     </StackPanel>
                     <TextBlock x:Name="StartVersionText" Text="Free and open source (MIT) · by AhsAn"
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5"
@@ -234,12 +255,71 @@
                 </StackPanel>
             </Border>
 
-            <!-- Thumbnail overlay (slide count toggles it) -->
+            <!-- Thumbnail overlay (slide count toggles it). Touch-first:
+                 tap a slide to select it, tap the red trash icon on it
+                 to delete (no right-click needed on smartboards). -->
             <Border x:Name="ThumbsPanel" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Stretch" Width="122" Margin="12,12,0,76"
+                    VerticalAlignment="Stretch" Width="232" Margin="12,12,0,76"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
-                    BorderThickness="1" CornerRadius="14" Padding="10">
+                    BorderThickness="1" CornerRadius="14" Padding="12">
                 <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Grid>
+                            <TextBlock Text="Slides" Foreground="{StaticResource TextBrush}"
+                                       FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ThumbSelectedText" Text="" HorizontalAlignment="Right"
+                                       Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
+                                       FontWeight="Bold" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid Margin="0,9,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ThumbSelectBtn" Style="{StaticResource LabelButton}"
+                                    Content="☑ Select" MinHeight="48" FontSize="14" Margin="0,0,4,0"
+                                    ToolTip="Select many slides, then delete them together"
+                                    Click="ThumbSelect_Click"/>
+                            <Button x:Name="ThumbColourBtn" Grid.Column="1"
+                                    Style="{StaticResource LabelButton}" MinHeight="48"
+                                    FontSize="14" Margin="4,0,0,0"
+                                    ToolTip="Page colour: recolours an added blank page and sets the colour for new pages"
+                                    Click="ThumbColour_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="ThumbColourSwatch" Width="22" Height="22"
+                                            CornerRadius="11" Background="White"
+                                            BorderBrush="White" BorderThickness="1.5"
+                                            VerticalAlignment="Center"/>
+                                    <TextBlock Text="Colour" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ThumbAddBtn" Style="{StaticResource LabelButton}"
+                                    Content="＋ Add" MinHeight="48" FontSize="14" Margin="0,0,4,0"
+                                    ToolTip="Add blank page after the selected slide"
+                                    Click="ThumbAdd_Click"/>
+                            <Button x:Name="ThumbDeleteBtn" Grid.Column="1"
+                                    Style="{StaticResource LabelButton}" MinHeight="48"
+                                    FontSize="14" Margin="4,0,0,0"
+                                    ToolTip="Delete selected slide(s) (Ctrl+Z brings them back)"
+                                    Click="ThumbDelete_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconTrash}" Width="17" Height="17"
+                                          Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="2" StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Fill="Transparent" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="ThumbDeleteText" Text="Delete" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                         <Slider x:Name="PageSlider" Minimum="1" Maximum="1" Value="1"
                                 IsSnapToTickEnabled="True" TickFrequency="1"
@@ -252,28 +332,32 @@
                             <TextBox x:Name="GoToBox" FontSize="12.5" Padding="6,4"
                                      ToolTip="Go to slide number (Ctrl+G)" KeyDown="GoToBox_KeyDown"/>
                             <Button Grid.Column="1" Style="{StaticResource LabelButton}" Content="Go"
-                                    Margin="6,0,0,0" Padding="10,4" Click="GoTo_Click"/>
+                                    Margin="6,0,0,0" Padding="14,8" MinHeight="42" Click="GoTo_Click"/>
                         </Grid>
                     </StackPanel>
                 <ListBox x:Name="ThumbsList" Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.PanningMode="VerticalOnly"
                          SelectionChanged="ThumbsList_SelectionChanged">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
-                            <Setter Property="Padding" Value="4"/>
-                            <Setter Property="Margin" Value="0,0,0,8"/>
+                            <Setter Property="Padding" Value="8"/>
+                            <Setter Property="Margin" Value="0,0,0,12"/>
                             <Setter Property="HorizontalContentAlignment" Value="Center"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="8"
-                                                BorderBrush="Transparent" BorderThickness="2"
+                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="10"
+                                                BorderBrush="Transparent" BorderThickness="3"
                                                 Padding="{TemplateBinding Padding}">
                                             <ContentPresenter HorizontalAlignment="Center"/>
                                         </Border>
                                         <ControlTemplate.Triggers>
+                                            <!-- Obvious selection for touch:
+                                                 thick accent frame + tint -->
                                             <Trigger Property="IsSelected" Value="True">
                                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
                                             </Trigger>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
@@ -287,12 +371,60 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel>
-                                <Border Background="White" CornerRadius="4" Width="76" Height="100">
-                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-                                </Border>
-                                <TextBlock Text="{Binding Number}" Foreground="{StaticResource MutedBrush}"
-                                           FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center"
-                                           Margin="0,5,0,0"/>
+                                <Grid Width="150" Height="188">
+                                    <Border Background="{Binding ThumbBackground}" CornerRadius="6">
+                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                    </Border>
+                                    <!-- Multi-select checkmark (touch) -->
+                                    <Border Width="40" Height="40" CornerRadius="20"
+                                            HorizontalAlignment="Left" VerticalAlignment="Top"
+                                            Margin="6,6,0,0" Background="{StaticResource AccentBrush}"
+                                            BorderBrush="White" BorderThickness="2"
+                                            Visibility="{Binding CheckVisibility}">
+                                        <TextBlock Text="✓" Foreground="White" FontSize="22"
+                                                   FontWeight="Bold" HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"/>
+                                    </Border>
+                                    <Border Width="40" Height="40" CornerRadius="20"
+                                            HorizontalAlignment="Left" VerticalAlignment="Top"
+                                            Margin="6,6,0,0" Background="#66000000"
+                                            BorderBrush="White" BorderThickness="2"
+                                            Visibility="{Binding CheckCircleVisibility}"/>
+                                    <!-- Trash appears only on the selected
+                                         slide. No Click= in the template:
+                                         wired via attached handler in
+                                         InitLibrary (connectionId rule). -->
+                                    <StackPanel Orientation="Horizontal"
+                                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Margin="0,6,6,0"
+                                                Visibility="{Binding IsSelected,
+                                                    RelativeSource={RelativeSource AncestorType=ListBoxItem},
+                                                    Converter={StaticResource BoolToVisibility}}">
+                                        <!-- Colour swatch beside trash: tap to
+                                             recolour blank page / set new-page colour -->
+                                        <Button Tag="{Binding ColourTag}"
+                                                Style="{StaticResource ThumbRoundButton}"
+                                                Background="{Binding SwatchBrush}"
+                                                Margin="0,0,8,0"
+                                                ToolTip="Page colour (blank page recolours; new pages use this colour)">
+                                            <TextBlock Text="🎨" FontSize="19"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"/>
+                                        </Button>
+                                        <Button Tag="{Binding TrashTag}"
+                                                Style="{StaticResource ThumbTrashButton}"
+                                                ToolTip="Delete this slide (Ctrl+Z brings it back)">
+                                            <Path Data="{StaticResource IconTrash}" Width="20" Height="20"
+                                                  Stretch="Uniform" Stroke="White"
+                                                  StrokeThickness="2.1" StrokeLineJoin="Round"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Fill="Transparent"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextBrush}"
+                                           FontSize="15" FontWeight="Bold" HorizontalAlignment="Center"
+                                           Margin="0,7,0,0"/>
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -353,6 +485,26 @@
                     <TextBox x:Name="LibrarySearch" DockPanel.Dock="Top" Margin="0,10,0,0"
                              FontSize="13" Padding="8,6" ToolTip="Search files"
                              TextChanged="LibrarySearch_TextChanged"/>
+                    <Grid DockPanel.Dock="Top" Margin="0,9,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="LibrarySelectBtn" Style="{StaticResource LabelButton}"
+                                Content="☑ Select" MinHeight="46" Margin="0,0,4,0"
+                                ToolTip="Select many PDFs, then remove them from the library together"
+                                Click="LibrarySelect_Click"/>
+                        <Button x:Name="LibraryRemoveBtn" Grid.Column="1"
+                                Style="{StaticResource LabelButton}" MinHeight="46"
+                                Margin="4,0,0,0" IsEnabled="False"
+                                ToolTip="Remove selected PDFs from library (files stay on disk)"
+                                Click="LibraryRemoveSelected_Click">
+                            <TextBlock x:Name="LibraryRemoveText" Text="Remove"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="LibrarySelectedText" DockPanel.Dock="Top" Text=""
+                               Foreground="{StaticResource AccentSoftBrush}" FontSize="12.5"
+                               FontWeight="Bold" Margin="2,6,0,0"/>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -375,6 +527,7 @@
                     <ListBox x:Name="LibraryList" Margin="0,10,0,0" Background="Transparent"
                              BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.PanningMode="VerticalOnly"
                              VirtualizingPanel.IsVirtualizing="True"
                              VirtualizingPanel.VirtualizationMode="Recycling"
                              SelectionChanged="LibraryList_SelectionChanged">
@@ -412,18 +565,33 @@
                             <DataTemplate>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
+                                    <Grid Width="36" Height="36" Margin="0,0,8,0"
+                                          VerticalAlignment="Center"
+                                          Visibility="{Binding CheckAreaVisibility}">
+                                        <Border CornerRadius="18" Background="#33000000"
+                                                BorderBrush="White" BorderThickness="1.8"
+                                                Visibility="{Binding CheckCircleVisibility}"/>
+                                        <Border CornerRadius="18" Background="{StaticResource AccentBrush}"
+                                                BorderBrush="White" BorderThickness="1.8"
+                                                Visibility="{Binding CheckVisibility}">
+                                            <TextBlock Text="✓" Foreground="White" FontSize="19"
+                                                       FontWeight="Bold" HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"/>
+                                        </Border>
+                                    </Grid>
+                                    <StackPanel Grid.Column="1">
                                         <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
                                                    FontSize="13" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock Text="{Binding Folder}" Foreground="{StaticResource MutedBrush}"
                                                    FontSize="11" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <Border Grid.Column="1" Background="{StaticResource AccentBrush}"
+                                    <Border Grid.Column="2" Background="{StaticResource AccentBrush}"
                                             CornerRadius="8" Padding="7,2" Margin="8,0,0,0"
                                             VerticalAlignment="Center"
                                             Visibility="{Binding BadgeVisibility}">
@@ -433,8 +601,8 @@
                                     <!-- Click wired via ButtonBase.Click attached
                                          handler in InitLibrary: handlers inside
                                          templates break BAML connectionIds. -->
-                                    <Button Grid.Column="2" Content="✕" Tag="{Binding Path}"
-                                            Style="{StaticResource ToolButton}" Width="28" Height="28"
+                                    <Button Grid.Column="3" Content="✕" Tag="{Binding Path}"
+                                            Style="{StaticResource ToolButton}" Width="38" Height="38"
                                             Margin="4,0,0,0" ToolTip="Remove from library"/>
                                 </Grid>
                             </DataTemplate>
@@ -443,30 +611,56 @@
                 </DockPanel>
             </Border>
 
-            <!-- Shapes / geometry popover (Note 3 inspired) -->
+            <!-- Shapes / geometry box popover (Note 3 inspired) -->
             <Border x:Name="ShapesPop" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom" Width="290" Margin="300,0,0,72"
+                    VerticalAlignment="Bottom" Width="340" Margin="300,0,0,76"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="SHAPES · MATH / GEOMETRY" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock Text="SHAPES" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
                     <UniformGrid x:Name="ShapePanel" Columns="2"/>
                     <TextBlock Text="Drag on the page to draw. Shift = square / circle / 45°."
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
                                TextWrapping="Wrap"/>
                     <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
+                    <TextBlock Text="GEOMETRY BOX" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
                     <UniformGrid Columns="3">
-                        <Button x:Name="RulerBtn" Style="{StaticResource LabelButton}" Content="📏 Ruler"
-                                Margin="3" ToolTip="Ruler overlay: drag to move, ⟳ or wheel to rotate, pen snaps to its edge"
+                        <Button x:Name="CompassBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Compass"
+                                Margin="3" Click="Compass_Click"
+                                ToolTip="Compass: press centre, drag around, release — circle drawn and stays selected to move/copy"/>
+                        <Button x:Name="DividerBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Divider"
+                                Margin="3" Click="Divider_Click"
+                                ToolTip="Divider: click two points to measure distance in cm"/>
+                        <Button x:Name="DividerLockBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Lock dist."
+                                Margin="3" Click="DividerLock_Click"
+                                ToolTip="Lock divider distance; then click to stamp equal-length marks"/>
+                        <Button x:Name="SetSquare45Btn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Set sq. 45°"
+                                Margin="3" Click="SetSquare45_Click"
+                                ToolTip="45° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges"/>
+                        <Button x:Name="SetSquare60Btn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Set sq. 60°"
+                                Margin="3" Click="SetSquare60_Click"
+                                ToolTip="60°/30° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges"/>
+                        <Button x:Name="DrafterBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Drafter"
+                                Margin="3" Click="Drafter_Click"
+                                ToolTip="Parallel drafter: drag moves both rulers together, pen snaps to edges"/>
+                        <Button x:Name="RulerBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="📏 Roller"
+                                Margin="3" ToolTip="Roller scale: drag to move, ⟳ or wheel to rotate, pen snaps to its edge"
                                 Click="Ruler_Click"/>
-                        <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" Content="Protractor"
+                        <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Protractor"
                                 Margin="3" ToolTip="Protractor overlay (drag centre hub)"
                                 Click="Protractor_Click"/>
-                        <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" Content="Laser"
+                        <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Laser"
                                 Margin="3" ToolTip="Laser pointer (L) — fading trail, never saved"
                                 Click="Laser_Click"/>
                     </UniformGrid>
+                    <TextBlock Text="Compass is one-shot: release finishes and returns to pen. Other instruments: Esc dismisses."
+                               Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
+                               TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
 
@@ -506,14 +700,17 @@
                 </StackPanel>
             </Border>
 
-            <!-- Pen options popover (Note style) -->
+            <!-- Pen / highlighter options popover (Note style + colour wheel) -->
             <Border x:Name="PenPop" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom" Width="256" Margin="150,0,0,72"
+                    VerticalAlignment="Bottom" Width="272" Margin="150,0,0,72"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="PEN" Foreground="{StaticResource MutedBrush}" FontSize="11"
-                               FontWeight="Bold" Margin="0,0,0,9"/>
+                    <TextBlock x:Name="PenPopTitle" Text="PEN" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
                     <UniformGrid x:Name="PenTypePanel" Columns="2"/>
                     <Grid Margin="0,12,0,2">
                         <TextBlock Text="Thickness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
@@ -523,6 +720,32 @@
                     <Slider x:Name="ThickSlider" Minimum="1" Maximum="12" TickFrequency="0.5"
                             IsSnapToTickEnabled="True" ValueChanged="ThickSlider_ValueChanged"/>
                     <WrapPanel x:Name="PopColorPanel" Margin="0,10,0,0"/>
+                    <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
+                    <TextBlock Text="COLOUR WHEEL" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold" Margin="0,0,0,6"/>
+                    <controls:ColorWheel x:Name="ColorWheelControl" Width="168" Height="168"
+                                         HorizontalAlignment="Center"
+                                         ToolTip="Drag to pick any colour"/>
+                    <Grid Margin="0,8,0,2">
+                        <TextBlock Text="Brightness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                    </Grid>
+                    <Slider x:Name="BrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
+                            ToolTip="Colour brightness"/>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="CurrentColorPreview" Width="34" Height="30" CornerRadius="8"
+                                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                                Background="#DC2626"/>
+                        <TextBox x:Name="HexBox" Grid.Column="1" Margin="8,0,0,0" FontSize="13"
+                                 Padding="8,5" ToolTip="Hex colour, e.g. #2563EB — press Enter"/>
+                    </Grid>
+                    <TextBlock x:Name="RecentLabel" Text="RECENT" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold" Margin="0,11,0,4"
+                               Visibility="Collapsed"/>
+                    <WrapPanel x:Name="RecentPanel"/>
                 </StackPanel>
             </Border>
 
@@ -531,6 +754,9 @@
                     VerticalAlignment="Bottom" Width="256" Margin="230,0,0,72"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
                 <StackPanel>
                     <TextBlock Text="ERASER" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                FontWeight="Bold" Margin="0,0,0,9"/>
@@ -538,6 +764,103 @@
                             HorizontalAlignment="Stretch" Margin="0,0,0,7" Click="StrokeEraser_Click"/>
                     <Button Style="{StaticResource LabelButton}" Content="Clear all ink on this page"
                             HorizontalAlignment="Stretch" Click="ClearPage_Click"/>
+                </StackPanel>
+            </Border>
+
+            <!-- About -->
+            <Border x:Name="AboutOverlay" Visibility="Collapsed" HorizontalAlignment="Center"
+                    VerticalAlignment="Center" Width="430"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="18" Padding="34,28">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="30" ShadowDepth="7" Opacity="0.55" Color="Black"/>
+                </Border.Effect>
+                <StackPanel HorizontalAlignment="Center">
+                    <Image Source="Assets/icon.png" Width="76" Height="76"
+                           HorizontalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}" FontSize="24"
+                               FontWeight="Bold" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                    <TextBlock Text="Your page. Your zoom. Your ink."
+                               Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
+                               HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.0"
+                               Foreground="{StaticResource MutedBrush}" FontSize="12"
+                               HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                    <TextBlock Text="Created by AhsAn (Ahsanul Haque)"
+                               Foreground="{StaticResource TextBrush}" FontSize="14.5"
+                               FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
+                    <TextBlock Text="Annotating A4 PDFs in the browser was painful: pages shrank small on a wide monitor and writing on them was a struggle. AhsAnnotate was made to solve that problem, free for every teacher and student."
+                               Foreground="{StaticResource MutedBrush}" FontSize="12.5"
+                               TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0"/>
+                    <TextBlock Text="Free and open source · MIT License"
+                               Foreground="{StaticResource MutedBrush}" FontSize="12"
+                               HorizontalAlignment="Center" Margin="0,14,0,0"/>
+                    <TextBlock Text="Built with PDFtoImage (PDFium/SkiaSharp) and PdfSharpCore. Thank you to their authors."
+                               Foreground="{StaticResource MutedBrush}" FontSize="11"
+                               TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                        <Button Style="{StaticResource AccentButton}" Content="GitHub"
+                                Padding="20,9" Click="AboutGitHub_Click"
+                                ToolTip="github.com/Ahsann4567/AhsAnnotate"/>
+                        <Button Style="{StaticResource LabelButton}" Content="Close"
+                                Padding="20,9" Margin="10,0,0,0" Click="AboutClose_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Page colour popover (sticky new-page colour) -->
+            <Border x:Name="PageColourPop" Visibility="Collapsed" HorizontalAlignment="Left"
+                    VerticalAlignment="Top" Width="286" Margin="256,12,0,0"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="14" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="PAGE COLOUR" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" FontWeight="Bold"/>
+                    <TextBlock x:Name="PageColourHint" Foreground="{StaticResource TextBrush}"
+                               FontSize="12.5" TextWrapping="Wrap" Margin="0,7,0,0"
+                               Text="New pages will use this colour until you change it."/>
+                    <WrapPanel x:Name="PageColourPanel" Margin="0,10,0,0"/>
+                    <controls:ColorWheel x:Name="PageColourWheel" Width="150" Height="150"
+                                         HorizontalAlignment="Center" Margin="0,10,0,0"
+                                         ToolTip="Drag to pick any page colour"/>
+                    <Grid Margin="0,8,0,2">
+                        <TextBlock Text="Brightness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                    </Grid>
+                    <Slider x:Name="PageBrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
+                            ToolTip="Page colour brightness"/>
+                    <Button Style="{StaticResource AccentButton}" Content="Done"
+                            MinHeight="46" Margin="0,12,0,0" Click="PageColourDone_Click"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Selection bar: Duplicate / Delete for selected ink (touch) -->
+            <Border x:Name="SelectionBar" Visibility="Collapsed" HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom" Margin="0,0,0,82"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource AccentBrush}"
+                    BorderThickness="1.5" CornerRadius="15" Padding="10,7">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.55" Color="Black"/>
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionText" Text="Selected" Foreground="{StaticResource TextBrush}"
+                               FontSize="13" FontWeight="Bold" VerticalAlignment="Center"
+                               Margin="4,0,10,0"/>
+                    <Button Style="{StaticResource AccentButton}" Content="⧉ Duplicate"
+                            MinHeight="46" FontSize="14" Padding="18,9"
+                            ToolTip="Copy beside the original (Ctrl+D)"
+                            Click="DuplicateSelection_Click"/>
+                    <Button Style="{StaticResource LabelButton}" Content="Delete"
+                            MinHeight="46" FontSize="14" Padding="18,9" Margin="8,0,0,0"
+                            ToolTip="Delete selected ink (Delete key)"
+                            Click="DeleteSelection_Click"/>
+                    <Button Style="{StaticResource LabelButton}" Content="Done"
+                            MinHeight="46" FontSize="14" Padding="18,9" Margin="8,0,0,0"
+                            ToolTip="Deselect and keep writing"
+                            Click="DoneSelection_Click"/>
                 </StackPanel>
             </Border>
 
@@ -553,8 +876,9 @@
                     <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.55" Color="Black"/>
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="Grip" Cursor="SizeAll" Padding="4,6" Background="Transparent"
-                            ToolTip="Drag to move toolbar" MouseLeftButtonDown="Grip_MouseLeftButtonDown">
+                    <Border x:Name="Grip" Cursor="Hand" Padding="9,12" Background="Transparent"
+                            ToolTip="Tap the dots to hide the toolbar · drag to move it (Ctrl+H)"
+                            MouseLeftButtonDown="Grip_MouseLeftButtonDown">
                         <UniformGrid Columns="2" Rows="3">
                             <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
                             <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
@@ -646,7 +970,7 @@
                               StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               StrokeLineJoin="Round" Fill="Transparent"/>
                     </Button>
-                    <Button x:Name="CountBtn" Style="{StaticResource ToolButton}" Width="58"
+                    <Button x:Name="CountBtn" Style="{StaticResource ToolButton}" Width="62"
                             Content="– / –" FontWeight="Bold" FontSize="12.5"
                             ToolTip="Slide list on/off" Click="Count_Click"/>
                     <Button Style="{StaticResource ToolButton}" ToolTip="Next page (PageDown)" Click="NextPage_Click">
@@ -655,6 +979,10 @@
                               StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               StrokeLineJoin="Round" Fill="Transparent"/>
                     </Button>
+                    <Button x:Name="AddPageToolbarBtn" Style="{StaticResource ToolButton}"
+                            Content="＋" FontSize="15" IsEnabled="False"
+                            ToolTip="Add blank page after this one, matching slide colour (Ctrl+Shift+N)"
+                            Click="AddPage_Click"/>
 
                     <Border Style="{StaticResource Divider}"/>
 
@@ -676,6 +1004,40 @@
                     </Button>
                 </StackPanel>
             </Border>
+
+            <!-- Collapsed toolbar pill: tap to expand, drag to move.
+                 Handlers wired in code (no template handlers). -->
+            <Border x:Name="ToolbarPill" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1.5"
+                    CornerRadius="26" Padding="16,12" Cursor="Hand"
+                    ToolTip="Tap to show the toolbar · drag to move it (Ctrl+H)">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.55" Color="Black"/>
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <UniformGrid Columns="2" Rows="3" VerticalAlignment="Center">
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
+                    </UniformGrid>
+                    <TextBlock Text="Tools" Foreground="{StaticResource TextBrush}"
+                               FontSize="15" FontWeight="Bold" Margin="10,0,2,0"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Real-time clock: top-right, Windows system time.
+                 Digits only, NO background: white fill with a strong dark
+                 outline keeps contrast high on any slide colour.
+                 Hit-test invisible so it never blocks the pen. -->
+            <controls:OutlinedText x:Name="ClockText" Text="--:--:--"
+                                   HorizontalAlignment="Right" VerticalAlignment="Top"
+                                   Margin="0,10,10,0" IsHitTestVisible="False"/>
         </Grid>
     </Grid>
 </Window>

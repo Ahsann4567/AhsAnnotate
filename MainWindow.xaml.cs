@@ -20,7 +20,14 @@ public partial class MainWindow : Window
 
     private OpenDocument? _doc;
     private int _page;
+    /// <summary>Live page sequence (original + added blank − deleted).
+    /// _page indexes into this list, never directly into the source.</summary>
+    private List<PageEntry> _pages = new();
     private List<Stroke> _strokes = new();
+
+    private PageEntry? CurrentEntry =>
+        _page >= 0 && _page < _pages.Count ? _pages[_page] : null;
+    private int LivePageCount => _pages.Count;
     private readonly Stack<UndoEntry> _undo = new();
     private readonly Stack<UndoEntry> _redo = new();
 
@@ -43,7 +50,7 @@ public partial class MainWindow : Window
     private OpenDocument? _cacheDoc;
     private int _cacheDpi;
     private OpenDocument? _displayedDoc;
-    private int _displayedPage = -1;
+    private string? _displayedPageId;
     private int _pendingEntryDirection;
     private bool _fitWidthOnNextSwap;
     private int _renderSeq;
@@ -58,9 +65,16 @@ public partial class MainWindow : Window
     /// timers and async continuations must not touch UI after this.</summary>
     private bool _closing;
 
-    /// <summary>Undo unit: added/removed strokes plus select-tool transforms.</summary>
+    /// <summary>Page insert/delete, undoable with its annotations.</summary>
+    private sealed record PageOp(PageEntry Entry, int Index, bool WasInsert,
+                                 List<Stroke> PageStrokes);
+
+    /// <summary>Undo unit: added/removed strokes, select-tool transforms,
+    /// or a page insert/delete.</summary>
     private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed,
-                                    List<TransformItem>? Transforms = null);
+                                    List<TransformItem>? Transforms = null,
+                                    PageOp? Page = null,
+                                    List<PageOp>? Pages = null);
 
     private readonly string? _initialFile;
 
@@ -107,6 +121,47 @@ public partial class MainWindow : Window
         ThumbsPanel ??= FindName("ThumbsPanel") as Border;
         LibraryPanel ??= FindName("LibraryPanel") as Border;
         GoToOverlay ??= FindName("GoToOverlay") as Border;
+        AddPageBtn ??= FindName("AddPageBtn") as Button;
+        DeletePageBtn ??= FindName("DeletePageBtn") as Button;
+        ThumbAddBtn ??= FindName("ThumbAddBtn") as Button;
+        ThumbDeleteBtn ??= FindName("ThumbDeleteBtn") as Button;
+        ThumbsList ??= FindName("ThumbsList") as ListBox;
+        AddPageToolbarBtn ??= FindName("AddPageToolbarBtn") as Button;
+        CompassBtn ??= FindName("CompassBtn") as Button;
+        DividerBtn ??= FindName("DividerBtn") as Button;
+        DividerLockBtn ??= FindName("DividerLockBtn") as Button;
+        SetSquare45Btn ??= FindName("SetSquare45Btn") as Button;
+        SetSquare60Btn ??= FindName("SetSquare60Btn") as Button;
+        DrafterBtn ??= FindName("DrafterBtn") as Button;
+        ColorWheelControl ??= FindName("ColorWheelControl") as Controls.ColorWheel;
+        BrightnessSlider ??= FindName("BrightnessSlider") as Slider;
+        HexBox ??= FindName("HexBox") as TextBox;
+        RecentPanel ??= FindName("RecentPanel") as WrapPanel;
+        RecentLabel ??= FindName("RecentLabel") as TextBlock;
+        PenPopTitle ??= FindName("PenPopTitle") as TextBlock;
+        CurrentColorPreview ??= FindName("CurrentColorPreview") as Border;
+        AboutOverlay ??= FindName("AboutOverlay") as Border;
+        AboutVersionText ??= FindName("AboutVersionText") as TextBlock;
+        ThumbSelectBtn ??= FindName("ThumbSelectBtn") as Button;
+        ThumbColourBtn ??= FindName("ThumbColourBtn") as Button;
+        ThumbColourSwatch ??= FindName("ThumbColourSwatch") as Border;
+        ThumbSelectedText ??= FindName("ThumbSelectedText") as TextBlock;
+        ThumbDeleteText ??= FindName("ThumbDeleteText") as TextBlock;
+        LibrarySelectBtn ??= FindName("LibrarySelectBtn") as Button;
+        LibraryRemoveBtn ??= FindName("LibraryRemoveBtn") as Button;
+        LibraryRemoveText ??= FindName("LibraryRemoveText") as TextBlock;
+        LibrarySelectedText ??= FindName("LibrarySelectedText") as TextBlock;
+        PageColourPop ??= FindName("PageColourPop") as Border;
+        PageColourPanel ??= FindName("PageColourPanel") as WrapPanel;
+        PageColourWheel ??= FindName("PageColourWheel") as Controls.ColorWheel;
+        PageBrightnessSlider ??= FindName("PageBrightnessSlider") as Slider;
+        PageColourHint ??= FindName("PageColourHint") as TextBlock;
+        SelectionBar ??= FindName("SelectionBar") as Border;
+        SelectionText ??= FindName("SelectionText") as TextBlock;
+        ToolbarPill ??= FindName("ToolbarPill") as Border;
+        ClockText ??= FindName("ClockText") as OutlinedText;
+        ClockBtn ??= FindName("ClockBtn") as Button;
+        ClockBtnText ??= FindName("ClockBtnText") as TextBlock;
     }
 
     public MainWindow(string? initialFile)
@@ -147,6 +202,7 @@ public partial class MainWindow : Window
         Canvas.StrokeCompleted += stroke =>
         {
             stroke.Page = _page;
+            stroke.PageId = CurrentEntry?.Id ?? "";
             _strokes.Add(stroke);
             PushUndo(new UndoEntry(new() { stroke }, new()));
             RefreshCanvasStrokes();
@@ -169,7 +225,7 @@ public partial class MainWindow : Window
         {
             if (_doc == null) return;
             int target = _page + direction;
-            if (target < 0 || target >= _doc.PageCount) return;
+            if (target < 0 || target >= LivePageCount) return;
             // Reading-flow entry offset is applied at bitmap swap time, so
             // the old slide never jumps while the new one loads.
             GoToPage(target, direction);
@@ -187,6 +243,9 @@ public partial class MainWindow : Window
             // Any other resize deliberately does NOT refit the page.
         };
 
+        _stickyPageColor = PageColorStore.Load();
+        InitChrome();
+        InitMultiSelect();
         InitLibrary(initialFile);
         InitUpdate();
         InitShellIntegration();
@@ -206,22 +265,27 @@ public partial class MainWindow : Window
             await AddPathsAsync(dialog.FileNames, recursiveFolders: false, activate: true);
     }
 
-    private List<Stroke> CurrentPageStrokes() => _strokes.Where(s => s.Page == _page).ToList();
+    private List<Stroke> CurrentPageStrokes() =>
+        CurrentEntry is { } entry
+            ? PageSequence.StrokesFor(_strokes, entry)
+            : new List<Stroke>();
 
     private void RefreshCanvasStrokes() => Canvas.SetStrokes(CurrentPageStrokes());
 
     private void GoToPage(int page, int entryDirection = 0)
     {
-        if (_doc == null) return;
-        page = Math.Clamp(page, 0, _doc.PageCount - 1);
-        if (page == _page && ReferenceEquals(_displayedDoc, _doc)) return;
+        if (_doc == null || LivePageCount == 0) return;
+        page = Math.Clamp(page, 0, LivePageCount - 1);
+        if (page == _page && ReferenceEquals(_displayedDoc, _doc) &&
+            _displayedPageId == CurrentEntry?.Id) return;
         _page = page;
         _pendingEntryDirection = entryDirection;
         if (_activeEntry != null) _activeEntry.Page = page;
         // Zoom and position stay exactly as the user left them. The old
         // slide (bitmap + its ink) stays on screen until the new bitmap
         // is ready, then they swap instantly — no white, no effect.
-        if (!ReferenceEquals(_displayedDoc, _doc) || _displayedPage != _page)
+        if (!ReferenceEquals(_displayedDoc, _doc) ||
+            _displayedPageId != CurrentEntry?.Id)
             Canvas.PageSwapPending = true;
         UpdatePageUi();
         ScheduleSessionSave();
@@ -231,9 +295,9 @@ public partial class MainWindow : Window
     private void UpdatePageUi()
     {
         if (CountBtn == null || PageSlider == null || ThumbsList == null) return;
-        CountBtn.Content = _doc == null ? "– / –" : $"{_page + 1} / {_doc.PageCount}";
+        CountBtn.Content = _doc == null ? "– / –" : $"{_page + 1} / {LivePageCount}";
         _suppressSlider = true;
-        PageSlider.Maximum = Math.Max(1, _doc?.PageCount ?? 1);
+        PageSlider.Maximum = Math.Max(1, LivePageCount);
         PageSlider.Value = _page + 1;
         _suppressSlider = false;
         if (_page >= 0 && ThumbsList.Items.Count > _page)
@@ -260,6 +324,11 @@ public partial class MainWindow : Window
     private void ThumbsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressThumbSelection) return;
+        // Multi-select gestures only toggle checkmarks (handled on
+        // mouse-up); they must not navigate away from the lesson.
+        if (_thumbSelectMode ||
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+            return;
         if (ThumbsList.SelectedIndex >= 0)
             GoToPage(ThumbsList.SelectedIndex);
     }
@@ -268,11 +337,13 @@ public partial class MainWindow : Window
 
     private void ScheduleRender()
     {
-        if (_doc == null || _doc.IsImage) return;
+        if (_doc == null) return;
+        if (_doc.IsImage && CurrentEntry?.IsBlank != true) return;
         // Pan/scroll at an already-rendered DPI needs no re-render.
         if (ReferenceEquals(_cacheDoc, _doc) && _cacheDpi == DesiredDpi() &&
             _pageCache.ContainsKey(_page) &&
-            ReferenceEquals(_displayedDoc, _doc) && _displayedPage == _page)
+            ReferenceEquals(_displayedDoc, _doc) &&
+            _displayedPageId == CurrentEntry?.Id)
             return;
         _renderTimer.Stop();
         _renderTimer.Start();
@@ -280,10 +351,9 @@ public partial class MainWindow : Window
 
     private int DesiredDpi()
     {
-        if (_doc == null || _doc.PageSizes.Count == 0) return 150;
-        if (_page < 0 || _page >= _doc.PageSizes.Count) return 150;
+        if (_doc == null || CurrentEntry == null) return 150;
         double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double pageWidthPt = _doc.PageSizes[_page].Width;
+        double pageWidthPt = CurrentEntry.WidthPt;
         double targetPx = pageWidthPt * Canvas.ViewScale * dpiScale * 1.15;
         targetPx = Math.Min(targetPx, 6500);
         int dpi = (int)Math.Round(targetPx / pageWidthPt * 72);
@@ -302,9 +372,10 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task<bool> RenderCurrentPageAsync()
     {
-        if (_doc == null) return false;
+        if (_doc == null || CurrentEntry == null) return false;
         var doc = _doc;
         int page = _page;
+        var entry = _pages[page];
         int dpi = DesiredDpi();
 
         if (!ReferenceEquals(_cacheDoc, doc) || _cacheDpi != dpi)
@@ -316,7 +387,7 @@ public partial class MainWindow : Window
 
         if (_pageCache.TryGetValue(page, out var cached))
         {
-            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPageId != entry.Id)
                 SwapToPage(doc, page, cached);
             else if (!ReferenceEquals(Canvas.PageImage, cached))
                 Canvas.SetPageImage(cached);
@@ -332,12 +403,12 @@ public partial class MainWindow : Window
         var token = _renderCts.Token;
         try
         {
-            var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi), token);
+            var image = await Task.Run(() => DocumentService.RenderEntry(doc, entry, dpi), token);
             if (seq != _renderSeq || token.IsCancellationRequested ||
                 page != _page || !ReferenceEquals(doc, _doc))
                 return false; // stale: a newer slide/zoom request wins
             _pageCache[page] = image;
-            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPageId != entry.Id)
                 SwapToPage(doc, page, image);
             else
                 Canvas.SetPageImage(image); // sharper bitmap, same page/ink
@@ -355,7 +426,7 @@ public partial class MainWindow : Window
                 return false;
             // Render failed: show this page's ink over the dark stage
             // placeholder (never white, never the wrong slide).
-            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPage != page)
+            if (!ReferenceEquals(_displayedDoc, doc) || _displayedPageId != entry.Id)
                 SwapToPage(doc, page, null);
             else
                 Canvas.PageSwapPending = false;
@@ -367,11 +438,13 @@ public partial class MainWindow : Window
     /// wheel entry offset / first-open Fit Width.</summary>
     private void SwapToPage(OpenDocument doc, int page, BitmapSource? image)
     {
-        if (doc.PageSizes.Count == 0) return;
-        page = Math.Clamp(page, 0, doc.PageSizes.Count - 1);
+        if (_pages.Count == 0) return;
+        page = Math.Clamp(page, 0, _pages.Count - 1);
+        var entry = _pages[page];
         _displayedDoc = doc;
-        _displayedPage = page;
-        Canvas.SetPage(image, doc.PageSizes[page], CurrentPageStrokes());
+        _displayedPageId = entry.Id;
+        Canvas.SetPage(image, new Size(entry.WidthPt, entry.HeightPt),
+                       CurrentPageStrokes());
         if (_pendingEntryDirection != 0)
         {
             int direction = _pendingEntryDirection;
@@ -388,7 +461,7 @@ public partial class MainWindow : Window
 
     private void PruneCache(OpenDocument doc)
     {
-        var keep = ViewGeometry.CacheWindow(_page, doc.PageCount);
+        var keep = ViewGeometry.CacheWindow(_page, LivePageCount);
         foreach (int key in _pageCache.Keys.Where(k => !keep.Contains(k)).ToList())
             _pageCache.Remove(key); // frozen bitmaps are GC-released
     }
@@ -403,11 +476,12 @@ public partial class MainWindow : Window
         int center = _page;
         foreach (int page in new[] { center + 1, center - 1 })
         {
-            if (page < 0 || page >= doc.PageCount || _pageCache.ContainsKey(page))
+            if (page < 0 || page >= _pages.Count || _pageCache.ContainsKey(page))
                 continue;
+            var entry = _pages[page];
             try
             {
-                var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi), token);
+                var image = await Task.Run(() => DocumentService.RenderEntry(doc, entry, dpi), token);
                 if (token.IsCancellationRequested || !ReferenceEquals(_cacheDoc, doc) ||
                     _cacheDpi != dpi || !ReferenceEquals(doc, _doc))
                     return;
@@ -439,10 +513,28 @@ public partial class MainWindow : Window
             if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
             return;
         }
-        for (int i = 0; i < _doc.PageCount; i++)
-            _thumbs.Add(new ThumbItem { Number = i + 1 });
+        for (int i = 0; i < _pages.Count; i++)
+        {
+            var entry = _pages[i];
+            _thumbs.Add(new ThumbItem
+            {
+                Index = i,
+                PageId = entry.Id,
+                Number = i + 1,
+                Label = entry.IsBlank ? $"{i + 1} +" : (i + 1).ToString(),
+                IsBlank = entry.IsBlank,
+                IsChecked = _thumbCheckedIds.Contains(entry.Id),
+                SelectMode = _thumbSelectMode,
+                ThumbBackground = entry.IsBlank
+                    ? new SolidColorBrush(ParseHexColor(entry.FillColor))
+                    : Brushes.White,
+                SwatchBrush = new SolidColorBrush(ParseHexColor(
+                    entry.IsBlank ? entry.FillColor : _stickyPageColor ?? "#FFFFFFFF"))
+            });
+        }
         if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
         UpdatePageUi();
+        UpdateThumbHeader();
     }
 
     private async Task LoadThumbnailsAsync()
@@ -455,18 +547,214 @@ public partial class MainWindow : Window
         var doc = _doc;
         try
         {
-            for (int i = 0; i < doc.PageCount; i++)
+            var pages = _pages.ToList();
+            for (int i = 0; i < pages.Count; i++)
             {
                 if (token.IsCancellationRequested) return;
                 int page = i;
-                int dpi = (int)Math.Clamp(170.0 / doc.PageSizes[page].Width * 72, 24, 150);
-                var image = await Task.Run(() => DocumentService.RenderPage(doc, page, dpi), token);
+                var entry = pages[page];
+                int dpi = (int)Math.Clamp(260.0 / entry.WidthPt * 72, 24, 150);
+                var image = await Task.Run(() => DocumentService.RenderEntry(doc, entry, dpi), token);
                 if (token.IsCancellationRequested || !ReferenceEquals(doc, _doc)) return;
-                _thumbs[page].Thumbnail = image;
+                if (page < _thumbs.Count) _thumbs[page].Thumbnail = image;
             }
         }
         catch (OperationCanceledException) { }
         catch { /* thumbnails are decorative */ }
+    }
+
+    // ----- Add page / delete page (live sequence, undoable) -----
+
+    private static Color ParseHexColor(string? hex)
+    {
+        var (a, r, g, b) = ColorMath.SplitHex(hex);
+        return Color.FromArgb(a, r, g, b);
+    }
+
+    private void AddPage_Click(object sender, RoutedEventArgs e) => AddPageAfterCurrent();
+    private void DeletePage_Click(object sender, RoutedEventArgs e) => DeletePageAt(_page);
+
+    // Thumbnail panel header (smartboard touch): Add after the selected
+    // slide; Delete removes the selected slide. Selection follows the
+    // current page, so both act where the teacher is looking.
+    private void ThumbAdd_Click(object sender, RoutedEventArgs e)
+    {
+        int selected = ThumbsList?.SelectedIndex ?? -1;
+        if (selected >= 0 && selected != _page) GoToPage(selected);
+        AddPageAfterCurrent();
+    }
+
+    private void ThumbDelete_Click(object sender, RoutedEventArgs e)
+    {
+        // Multi-select: one Delete removes every checked slide.
+        if (_thumbCheckedIds.Count > 0)
+        {
+            var indices = _pages
+                .Select((entry, i) => (entry, i))
+                .Where(x => _thumbCheckedIds.Contains(x.entry.Id))
+                .Select(x => x.i).ToList();
+            DeletePagesAt(indices);
+            return;
+        }
+        int selected = ThumbsList?.SelectedIndex ?? -1;
+        DeletePageAt(selected >= 0 ? selected : _page);
+    }
+
+    /// <summary>
+    /// One click: inserts a blank page right after the current one, same
+    /// size. Colour: the teacher's sticky picked colour when set,
+    /// otherwise auto-detected from the current slide. Moves to the new
+    /// page ready to write. Undoable (Ctrl+Z).
+    /// </summary>
+    private void AddPageAfterCurrent()
+    {
+        if (_doc == null || CurrentEntry == null) return;
+        var current = CurrentEntry;
+        string sourceFill = current.IsBlank
+            ? current.FillColor ?? "#FFFFFFFF"
+            : DocumentService.SampleBackgroundColor(Canvas.PageImage);
+        string fill = ColorMath.ResolvePageFill(_stickyPageColor, sourceFill);
+        var blank = PageEntry.Blank(current.WidthPt, current.HeightPt, fill);
+        int index = _page + 1;
+        _pages.Insert(index, blank);
+        PushUndo(new UndoEntry(new(), new(), Page: new PageOp(blank, index, true, new())));
+        AfterSequenceChanged(index);
+        ScheduleAutosave();
+    }
+
+    /// <summary>
+    /// Deletes any page — original PDF page or added blank — from the
+    /// live sequence (teacher skipping content in class). The source
+    /// file is never modified; Ctrl+Z restores the page with its ink at
+    /// its original position. The last remaining page cannot be deleted.
+    /// </summary>
+    private void DeletePageAt(int index) => DeletePagesAt(new[] { index });
+
+    /// <summary>
+    /// Deletes one or many pages at once (multi-select). At least one
+    /// page must remain. One Ctrl+Z restores every deleted page with
+    /// its ink at its original position.
+    /// </summary>
+    private void DeletePagesAt(IEnumerable<int> indices)
+    {
+        if (_doc == null) return;
+        var clean = PageSequence.ValidateMultiDelete(indices, _pages.Count);
+        if (clean == null)
+        {
+            if (_pages.Count > 0)
+                MessageBox.Show(this,
+                    "At least one page must remain — not every page can be deleted.\n\n" +
+                    "অন্তত একটা page থাকতেই হবে।",
+                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        int target = PageSequence.TargetAfterMultiDelete(clean, _page, _pages.Count);
+        var ops = new List<PageOp>();
+        foreach (int index in clean)
+        {
+            var entry = _pages[index];
+            ops.Add(new PageOp(entry, index, false,
+                PageSequence.StrokesFor(_strokes, entry)));
+        }
+        foreach (var op in ops)
+        {
+            foreach (var stroke in op.PageStrokes) _strokes.Remove(stroke);
+            _pages.Remove(op.Entry);
+            _thumbCheckedIds.Remove(op.Entry.Id);
+        }
+        PushUndo(new UndoEntry(new(), new(), Pages: ops));
+        AfterSequenceChanged(target);
+        ScheduleAutosave();
+    }
+
+    /// <summary>Undo/redo of a multi-page delete (or any page-op batch).</summary>
+    private void ApplyPageOps(List<PageOp> ops, bool undo)
+    {
+        if (undo)
+        {
+            // Reinsert in ascending original order so positions restore.
+            foreach (var op in ops.OrderBy(o => o.Index))
+            {
+                int index = Math.Clamp(op.Index, 0, _pages.Count);
+                if (_pages.All(p => p.Id != op.Entry.Id))
+                    _pages.Insert(index, op.Entry);
+                foreach (var stroke in op.PageStrokes)
+                    if (!_strokes.Contains(stroke)) _strokes.Add(stroke);
+            }
+            int first = Math.Clamp(ops.Min(o => o.Index), 0,
+                Math.Max(0, _pages.Count - 1));
+            AfterSequenceChanged(first);
+        }
+        else
+        {
+            int target = PageSequence.TargetAfterMultiDelete(
+                ops.Select(o => _pages.FindIndex(p => p.Id == o.Entry.Id))
+                   .Where(i => i >= 0).OrderBy(i => i).ToList(),
+                _page, _pages.Count);
+            foreach (var op in ops)
+            {
+                foreach (var stroke in PageSequence.StrokesFor(_strokes, op.Entry))
+                    _strokes.Remove(stroke);
+                _pages.RemoveAll(p => p.Id == op.Entry.Id);
+                _thumbCheckedIds.Remove(op.Entry.Id);
+            }
+            AfterSequenceChanged(Math.Clamp(target, 0,
+                Math.Max(0, _pages.Count - 1)));
+        }
+    }
+
+    /// <summary>Applies/undoes a page insert/delete from the undo stack.</summary>
+    private void ApplyPageOp(PageOp op, bool undo)
+    {
+        bool insertNow = op.WasInsert != undo; // insert: redo inserts, undo removes
+        int target;
+        if (insertNow)
+        {
+            int index = Math.Clamp(op.Index, 0, _pages.Count);
+            _pages.Insert(index, op.Entry);
+            foreach (var s in op.PageStrokes)
+                if (!_strokes.Contains(s)) _strokes.Add(s);
+            target = index;
+        }
+        else
+        {
+            int index = _pages.FindIndex(p => p.Id == op.Entry.Id);
+            if (index < 0) return;
+            var pageStrokes = PageSequence.StrokesFor(_strokes, op.Entry);
+            foreach (var s in pageStrokes) _strokes.Remove(s);
+            // Remember ink drawn after the insert so redo restores it too.
+            if (op.WasInsert && pageStrokes.Count > 0)
+            {
+                op.PageStrokes.Clear();
+                op.PageStrokes.AddRange(pageStrokes);
+            }
+            _pages.RemoveAt(index);
+            target = PageSequence.NeighbourAfterDelete(index, _pages.Count + 1);
+        }
+        AfterSequenceChanged(Math.Clamp(target, 0, Math.Max(0, _pages.Count - 1)));
+    }
+
+    /// <summary>
+    /// After insert/delete/undo: refresh count, thumbnails and cache
+    /// (indices shifted) and show the target page. Zoom/position are
+    /// untouched; the old slide stays until the new bitmap swaps in —
+    /// no refit, no white flash.
+    /// </summary>
+    private void AfterSequenceChanged(int targetPage)
+    {
+        _page = Math.Clamp(targetPage, 0, Math.Max(0, _pages.Count - 1));
+        if (_activeEntry != null) _activeEntry.Page = _page;
+        ClearRenderCache();
+        _thumbCts?.Cancel();
+        _thumbsLoaded = false;
+        BuildThumbnails();
+        if (ThumbsPanel.Visibility == Visibility.Visible)
+            _ = LoadThumbnailsAsync();
+        UpdatePageUi();
+        if (_displayedPageId != CurrentEntry?.Id)
+            Canvas.PageSwapPending = true;
+        ScheduleSessionSave();
+        _ = RenderCurrentPageAsync();
     }
 
     // ----- View modes / zoom / lock / fullscreen -----
@@ -703,8 +991,9 @@ public partial class MainWindow : Window
         try
         {
             var doc = _doc;
+            var pages = _pages.ToList();
             var strokes = _strokes.ToList();
-            await Task.Run(() => ExportService.ExportPdf(doc, strokes, dialog.FileName));
+            await Task.Run(() => ExportService.ExportPdf(doc, pages, strokes, dialog.FileName));
             MessageBox.Show(this, "Annotated PDF saved:\n" + dialog.FileName,
                 "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -731,9 +1020,9 @@ public partial class MainWindow : Window
         try
         {
             var doc = _doc;
-            int page = _page;
+            var entry = CurrentEntry!;
             var strokes = _strokes.ToList();
-            await Task.Run(() => ExportService.ExportPagePng(doc, page, strokes, dialog.FileName));
+            await Task.Run(() => ExportService.ExportPagePng(doc, entry, strokes, dialog.FileName));
             MessageBox.Show(this, "Page image saved:\n" + dialog.FileName,
                 "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -758,6 +1047,22 @@ public partial class MainWindow : Window
     {
         if (_undo.Count == 0) return;
         var entry = _undo.Pop();
+        if (entry.Pages is { } pageOps)
+        {
+            ApplyPageOps(pageOps, undo: true);
+            _redo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
+        if (entry.Page is { } pageOp)
+        {
+            ApplyPageOp(pageOp, undo: true);
+            _redo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
         foreach (var s in entry.Added) _strokes.Remove(s);
         foreach (var s in entry.Removed) _strokes.Add(s);
         if (entry.Transforms != null)
@@ -776,6 +1081,22 @@ public partial class MainWindow : Window
     {
         if (_redo.Count == 0) return;
         var entry = _redo.Pop();
+        if (entry.Pages is { } pageOps)
+        {
+            ApplyPageOps(pageOps, undo: false);
+            _undo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
+        if (entry.Page is { } pageOp)
+        {
+            ApplyPageOp(pageOp, undo: false);
+            _undo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
         foreach (var s in entry.Removed) _strokes.Remove(s);
         foreach (var s in entry.Added) _strokes.Add(s);
         if (entry.Transforms != null)
@@ -834,6 +1155,7 @@ public partial class MainWindow : Window
         {
             case Key.V when !ctrl: SelectTool(ToolKind.Pointer); break;
             case Key.P when !ctrl: SelectTool(ToolKind.Pen); break;
+            case Key.H when ctrl: ToggleToolbarCollapsed(); break;
             case Key.H when !ctrl: SelectTool(ToolKind.Highlighter); break;
             case Key.S when !ctrl: SelectTool(ToolKind.Select); break;
             case Key.T when !ctrl: SelectTool(ToolKind.Shapes); break;
@@ -841,6 +1163,13 @@ public partial class MainWindow : Window
             case Key.L when !ctrl: SelectTool(ToolKind.Laser); break;
             case Key.K when !ctrl: Lock_Click(this, e); break;
             case Key.G when ctrl: ShowGoToOverlay(); break;
+            case Key.Delete when ThumbsList?.IsKeyboardFocusWithin == true
+                    && (_thumbCheckedIds.Count > 0 || ThumbsList.SelectedIndex >= 0):
+                ThumbDelete_Click(this, e);
+                break;
+            case Key.C when ctrl: CopySelection(); break;
+            case Key.V when ctrl: PasteSelection(); break;
+            case Key.D when ctrl: DuplicateSelection(); break;
             case Key.Delete when Canvas.HasSelection:
             {
                 var removed = Canvas.SelectedStrokes.ToList();
@@ -855,6 +1184,8 @@ public partial class MainWindow : Window
             case Key.E when !ctrl: SelectTool(ToolKind.Eraser); break;
             case Key.O when ctrl: Open_Click(this, e); break;
             case Key.W when ctrl: CloseCurrentFile(); break;
+            case Key.N when ctrl && shift: AddPageAfterCurrent(); break;
+            case Key.Delete when ctrl: DeletePageAt(_page); break;
             case Key.Z when ctrl && shift: Redo_Click(this, e); break;
             case Key.Z when ctrl: Undo_Click(this, e); break;
             case Key.Y when ctrl: Redo_Click(this, e); break;
@@ -868,15 +1199,22 @@ public partial class MainWindow : Window
             case Key.Subtract: Canvas.ZoomCenter(0.8); break;
             case Key.F11: ToggleFullscreen(); break;
             case Key.Escape:
-                if (RadialCanvas?.Visibility == Visibility.Visible ||
+                if (Canvas?.DismissOverlays() == true)
+                {
+                    SyncGeometryButtons();
+                }
+                else if (RadialCanvas?.Visibility == Visibility.Visible ||
                     PenPop?.Visibility == Visibility.Visible ||
                     EraserPop?.Visibility == Visibility.Visible ||
                     ShapesPop?.Visibility == Visibility.Visible ||
                     ThumbsPanel?.Visibility == Visibility.Visible ||
                     LibraryPanel?.Visibility == Visibility.Visible ||
-                    GoToOverlay?.Visibility == Visibility.Visible)
+                    GoToOverlay?.Visibility == Visibility.Visible ||
+                    AboutOverlay?.Visibility == Visibility.Visible ||
+                    PageColourPop?.Visibility == Visibility.Visible)
                 {
                     ClosePopovers();
+                    if (AboutOverlay != null) AboutOverlay.Visibility = Visibility.Collapsed;
                     if (ThumbsPanel != null) ThumbsPanel.Visibility = Visibility.Collapsed;
                     if (LibraryPanel != null) LibraryPanel.Visibility = Visibility.Collapsed;
                     if (GoToOverlay != null) GoToOverlay.Visibility = Visibility.Collapsed;
@@ -913,12 +1251,71 @@ public partial class MainWindow : Window
 
 public sealed class ThumbItem : INotifyPropertyChanged
 {
+    /// <summary>Live-sequence index.</summary>
+    public int Index { get; init; }
+    public string PageId { get; init; } = "";
     public int Number { get; init; }
+    public string Label { get; init; } = "";
+    public bool IsBlank { get; init; }
+    public string TrashTag => "trash:" + Index;
+    public string ColourTag => "colour:" + Index;
+
+    private Brush _thumbBackground = Brushes.White;
+    public Brush ThumbBackground
+    {
+        get => _thumbBackground;
+        set { _thumbBackground = value; Notify(nameof(ThumbBackground)); }
+    }
+
+    private Brush _swatchBrush = Brushes.White;
+    /// <summary>Colour-swatch button fill: blank page fill, else the
+    /// sticky new-page colour (or white before any manual pick).</summary>
+    public Brush SwatchBrush
+    {
+        get => _swatchBrush;
+        set { _swatchBrush = value; Notify(nameof(SwatchBrush)); }
+    }
+
+    private bool _isChecked;
+    /// <summary>Multi-select checkmark state.</summary>
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (_isChecked == value) return;
+            _isChecked = value;
+            Notify(nameof(IsChecked));
+            Notify(nameof(CheckVisibility));
+            Notify(nameof(CheckCircleVisibility));
+        }
+    }
+
+    private bool _selectMode;
+    public bool SelectMode
+    {
+        get => _selectMode;
+        set
+        {
+            if (_selectMode == value) return;
+            _selectMode = value;
+            Notify(nameof(CheckCircleVisibility));
+        }
+    }
+
+    public Visibility CheckVisibility =>
+        IsChecked ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CheckCircleVisibility =>
+        SelectMode && !IsChecked ? Visibility.Visible : Visibility.Collapsed;
+
     private BitmapSource? _thumbnail;
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;
-        set { _thumbnail = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail))); }
+        set { _thumbnail = value; Notify(nameof(Thumbnail)); }
     }
+
+    private void Notify(string name) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     public event PropertyChangedEventHandler? PropertyChanged;
 }

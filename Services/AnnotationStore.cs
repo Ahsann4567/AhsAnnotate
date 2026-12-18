@@ -6,10 +6,22 @@ using AhsAnnotate.Models;
 
 namespace AhsAnnotate.Services;
 
+/// <summary>Loaded annotation state for one document: live page sequence + ink.</summary>
+public sealed record LoadedAnnotations(List<PageEntry> Pages, List<Stroke> Strokes)
+{
+    public bool HasInk => Strokes.Count > 0;
+}
+
 /// <summary>
 /// Autosaves annotations as JSON under %AppData%/AhsAnnotate/annotations/,
 /// keyed by the identity (full path + size + last-write time) of the source
 /// file, so reopening the same file restores its ink.
+///
+/// v0.3.0 format (Version 3) also stores the live page sequence when it
+/// differs from the original (added blank pages / deleted original
+/// pages) and strokes carry a stable PageId. v0.1/v0.2 files migrate
+/// losslessly: strokes map from their legacy page index to that original
+/// page's id, sequence defaults to the untouched original.
 ///
 /// Writes are atomic (tmp file + move) and the previous good copy is kept as
 /// a .bak sibling; Load falls back to .bak if the main JSON is corrupt, so a
@@ -40,29 +52,75 @@ public static class AnnotationStore
     public static string PathFor(string annotationsDir, string sourcePath) =>
         Path.Combine(annotationsDir, FileIdentity(sourcePath) + ".json");
 
+    /// <summary>Legacy strokes-only load (kept for compatibility).</summary>
     public static List<Stroke> Load(string sourcePath) => Load(AnnotationsDir, sourcePath);
 
-    public static List<Stroke> Load(string annotationsDir, string sourcePath)
+    public static List<Stroke> Load(string annotationsDir, string sourcePath) =>
+        LoadDocument(annotationsDir, sourcePath,
+            Array.Empty<(double, double)>()).Strokes;
+
+    /// <summary>
+    /// Loads page sequence + strokes for a document whose original page
+    /// sizes are known. Missing/corrupt autosave yields the default
+    /// sequence and no ink — never blocks opening the document.
+    /// </summary>
+    public static LoadedAnnotations LoadDocument(
+        string sourcePath,
+        IReadOnlyList<(double WidthPt, double HeightPt)> originalSizes) =>
+        LoadDocument(AnnotationsDir, sourcePath, originalSizes);
+
+    public static LoadedAnnotations LoadDocument(
+        string annotationsDir, string sourcePath,
+        IReadOnlyList<(double WidthPt, double HeightPt)> originalSizes)
     {
         string file;
         try { file = PathFor(annotationsDir, sourcePath); }
-        catch { return new List<Stroke>(); }
+        catch { return Empty(originalSizes); }
 
         foreach (string candidate in new[] { file, file + ".bak" })
         {
             try
             {
                 if (!File.Exists(candidate)) continue;
-                var doc = JsonSerializer.Deserialize<AnnotationDocument>(File.ReadAllText(candidate), JsonOptions);
-                if (doc?.Strokes != null) return Sanitize(doc.Strokes);
+                var loaded = ParseDocument(File.ReadAllText(candidate), originalSizes);
+                if (loaded != null) return loaded;
             }
             catch
             {
                 // Corrupt main copy: fall through to the .bak copy.
             }
         }
-        // A corrupt autosave must never block opening the document.
-        return new List<Stroke>();
+        return Empty(originalSizes);
+    }
+
+    private static LoadedAnnotations Empty(
+        IReadOnlyList<(double WidthPt, double HeightPt)> originalSizes) =>
+        new(PageSequence.Default(originalSizes), new List<Stroke>());
+
+    /// <summary>
+    /// Parses one autosave JSON payload (any version) into sequence + ink.
+    /// Null when the payload is not a usable annotation document.
+    /// </summary>
+    public static LoadedAnnotations? ParseDocument(
+        string? json,
+        IReadOnlyList<(double WidthPt, double HeightPt)> originalSizes)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var doc = JsonSerializer.Deserialize<AnnotationDocument>(json, JsonOptions);
+            if (doc == null) return null;
+            var strokes = Sanitize(doc.Strokes);
+            PageSequence.AssignStrokePageIds(strokes);
+            var pages = originalSizes.Count > 0
+                ? PageSequence.Sanitize(doc.Pages, originalSizes)
+                : new List<PageEntry>();
+            return new LoadedAnnotations(pages, strokes);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -77,6 +135,7 @@ public static class AnnotationStore
         {
             if (s == null) continue;
             s.Color = string.IsNullOrWhiteSpace(s.Color) ? "#FFDC2626" : s.Color;
+            s.PageId ??= "";
             s.Points = (s.Points ?? new List<InkPoint>()).Where(p => p != null).ToList();
             clean.Add(s);
         }
@@ -85,7 +144,8 @@ public static class AnnotationStore
 
     /// <summary>
     /// Cheap badge check for the library list: true when an autosave exists
-    /// and contains at least one stroke. Avoids deserialising 500 files.
+    /// and contains ink or a modified page sequence. Avoids deserialising
+    /// 500 files.
     /// </summary>
     public static bool HasAnnotations(string sourcePath) => HasAnnotations(AnnotationsDir, sourcePath);
 
@@ -97,9 +157,12 @@ public static class AnnotationStore
             foreach (string candidate in new[] { file, file + ".bak" })
             {
                 if (!File.Exists(candidate)) continue;
-                // Our serializer writes ..."Strokes":[{...}] for non-empty ink.
+                // Our serializer writes ..."Strokes":[{...}] for non-empty
+                // ink and "Pages":[{...}] only for a modified sequence.
                 string text = File.ReadAllText(candidate);
-                if (text.Contains("\"Strokes\":[{", StringComparison.Ordinal)) return true;
+                if (text.Contains("\"Strokes\":[{", StringComparison.Ordinal) ||
+                    text.Contains("\"Pages\":[{", StringComparison.Ordinal))
+                    return true;
             }
         }
         catch { /* badge is best-effort */ }
@@ -107,17 +170,42 @@ public static class AnnotationStore
     }
 
     public static void Save(string sourcePath, IReadOnlyCollection<Stroke> strokes) =>
-        Save(AnnotationsDir, sourcePath, strokes);
+        Save(AnnotationsDir, sourcePath, strokes, pages: null, originalCount: 0);
 
-    public static void Save(string annotationsDir, string sourcePath, IReadOnlyCollection<Stroke> strokes)
+    /// <summary>
+    /// Saves ink + page sequence. The sequence is persisted only when it
+    /// differs from the untouched original; each stroke's legacy Page is
+    /// refreshed to its current sequence index for downgrade compatibility.
+    /// </summary>
+    public static void Save(string sourcePath, IReadOnlyCollection<Stroke> strokes,
+                            IReadOnlyList<PageEntry>? pages, int originalCount) =>
+        Save(AnnotationsDir, sourcePath, strokes, pages, originalCount);
+
+    public static void Save(string annotationsDir, string sourcePath,
+                            IReadOnlyCollection<Stroke> strokes,
+                            IReadOnlyList<PageEntry>? pages, int originalCount)
     {
         try
         {
             Directory.CreateDirectory(annotationsDir);
+            var clean = Sanitize(strokes);
+            if (pages != null)
+            {
+                var indexById = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (int i = 0; i < pages.Count; i++) indexById[pages[i].Id] = i;
+                foreach (var s in clean)
+                    if (!string.IsNullOrEmpty(s.PageId) &&
+                        indexById.TryGetValue(s.PageId, out int idx))
+                        s.Page = idx;
+            }
             var doc = new AnnotationDocument
             {
+                Version = 3,
                 SourcePath = Path.GetFullPath(sourcePath),
-                Strokes = Sanitize(strokes)
+                Pages = pages != null && PageSequence.IsModified(pages, originalCount)
+                    ? pages.Select(p => p.Clone()).ToList()
+                    : null,
+                Strokes = clean
             };
             string file = PathFor(annotationsDir, sourcePath);
             string tmp = file + ".tmp";
@@ -131,5 +219,35 @@ public static class AnnotationStore
         {
             // Autosave is best-effort; never crash the app over it.
         }
+    }
+}
+
+/// <summary>Persisted recent ink colours for the colour wheel popover.</summary>
+public static class RecentColorsStore
+{
+    private static string FilePath => Path.Combine(AnnotationStore.AppDataDir, "recent-colors.json");
+
+    public static List<string> Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return new List<string>();
+            var list = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(FilePath));
+            return ColorMath.PushRecent(list, color: "", cap: 12)
+                .Where(c => c.Length > 0).ToList();
+        }
+        catch { return new List<string>(); }
+    }
+
+    public static void Save(IReadOnlyList<string> colors)
+    {
+        try
+        {
+            Directory.CreateDirectory(AnnotationStore.AppDataDir);
+            string tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(colors));
+            File.Move(tmp, FilePath, overwrite: true);
+        }
+        catch { /* best-effort */ }
     }
 }

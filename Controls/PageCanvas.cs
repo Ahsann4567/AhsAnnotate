@@ -29,7 +29,7 @@ public sealed record TransformItem(Stroke Stroke, List<InkPoint> Before, double 
 /// left/right — the fullscreen default), Locked (page fixed; annotations
 /// can still be moved/resized with the Select tool).
 /// </summary>
-public sealed class PageCanvas : FrameworkElement
+public sealed partial class PageCanvas : FrameworkElement
 {
     private const double MinScale = 0.15;   // DIP per PDF point
     private const double MaxScale = 9.0;
@@ -41,6 +41,8 @@ public sealed class PageCanvas : FrameworkElement
 
     public ToolKind Tool { get; set; } = ToolKind.Pointer;
     public string CurrentColor { get; set; } = "#FFDC2626";
+    /// <summary>Highlighter ink colour (colour wheel can change it).</summary>
+    public string HighlighterColor { get; set; } = "#FFFACC15";
     public double CurrentThickness { get; set; } = 3;
     public PenType CurrentPenType { get; set; } = PenType.Fountain;
     public ShapeKind CurrentShape { get; set; } = ShapeKind.Line;
@@ -57,6 +59,8 @@ public sealed class PageCanvas : FrameworkElement
     /// <summary>Wheel asked for previous (-1) / next (+1) slide.</summary>
     public event Action<int>? PageChangeRequested;
     public event Action<List<TransformItem>>? SelectionTransformed;
+    /// <summary>Selection set changed (MainWindow shows Duplicate/Delete bar).</summary>
+    public event Action? SelectionChanged;
 
     private enum DragMode
     {
@@ -86,7 +90,20 @@ public sealed class PageCanvas : FrameworkElement
 
     public void ClearSelection()
     {
+        // Always notify + repaint, even if already empty, so selection
+        // UI (handles, Duplicate bar) can never go stale on screen.
         _selected.Clear();
+        SelectionChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    /// <summary>Selects exactly these strokes (compass result, paste,
+    /// duplicate) so handles + Duplicate bar appear immediately.</summary>
+    public void SetSelection(IEnumerable<Stroke> strokes)
+    {
+        _selected.Clear();
+        _selected.AddRange(strokes.Where(s => Strokes.Contains(s)));
+        SelectionChanged?.Invoke();
         InvalidateVisual();
     }
 
@@ -97,8 +114,9 @@ public sealed class PageCanvas : FrameworkElement
     private const double RulerLength = 460;
     private const double RulerWidth = 56;
     private Point _rulerGrabOffset;
-    private bool _snapToRuler;
-    private double _snapEdgeY; // local ruler coords: -RulerWidth/2 or +RulerWidth/2
+    // Pen edge-snapping: nearest overlay edge segment (screen DIP) the
+    // current stroke is glued to (ruler / set square / drafter).
+    private (Point A, Point B)? _snapSegment;
 
     private bool _protractorVisible;
     private Point _protractorCenter = new(420, 380);
@@ -139,6 +157,13 @@ public sealed class PageCanvas : FrameworkElement
     private Vector _touchVelocity; // DIP per second
     private DateTime _touchLastAt;
     private bool _stylusDown;
+
+    // Palm erase (board duster): whole-hand rub erases ink.
+    private readonly Dictionary<int, (Point Pos, double Size)> _touches = new();
+    private bool _palmActive;
+    private Point _palmPos;
+    private double _palmRadius = 70;
+    private readonly List<Stroke> _palmErased = new();
     private readonly DispatcherTimer _inertiaTimer;
     private Vector _inertiaVelocity;
 
@@ -182,7 +207,7 @@ public sealed class PageCanvas : FrameworkElement
         PageSizePt = pageSizePt;
         Strokes = strokes;
         _liveStroke = null;
-        _selected.Clear();
+        _selected.Clear(); SelectionChanged?.Invoke(); // always sync selection UI
         PageSwapPending = false;
         // Keep the user's position, clamped only if the new page would
         // otherwise reveal blank space beyond its edges.
@@ -225,7 +250,8 @@ public sealed class PageCanvas : FrameworkElement
     public void SetStrokes(IReadOnlyList<Stroke> strokes)
     {
         Strokes = strokes;
-        _selected.RemoveAll(s => !strokes.Contains(s));
+        if (_selected.RemoveAll(s => !strokes.Contains(s)) > 0)
+            SelectionChanged?.Invoke();
         InvalidateVisual();
     }
 
@@ -414,15 +440,29 @@ public sealed class PageCanvas : FrameworkElement
             dc.DrawRectangle(null, pen, rect);
             // Corner scale handle (bottom-right).
             dc.DrawRectangle(Brushes.White, new Pen(accent, 1.6),
-                             new Rect(rect.Right - 6, rect.Bottom - 6, 12, 12));
+                             new Rect(rect.Right - 9, rect.Bottom - 9, 18, 18));
         }
     }
 
     private void DrawOverlays(DrawingContext dc)
     {
+        DrawPalmFeedback(dc);
+        DrawGeometryOverlays(dc);
         if (_protractorVisible) DrawProtractor(dc);
         if (_rulerVisible) DrawRuler(dc);
         DrawLaser(dc);
+    }
+
+    /// <summary>Esc handling: dismisses geometry overlays first.
+    /// Returns true when something was dismissed.</summary>
+    public bool DismissOverlays()
+    {
+        // Compass cancel also restores the previous tool (one-shot).
+        bool any = CancelCompass() || DismissGeometryOverlays();
+        if (_rulerVisible) { _rulerVisible = false; any = true; }
+        if (_protractorVisible) { _protractorVisible = false; any = true; }
+        if (any) InvalidateVisual();
+        return any;
     }
 
     private void DrawRuler(DrawingContext dc)
@@ -430,39 +470,60 @@ public sealed class PageCanvas : FrameworkElement
         dc.PushTransform(new TranslateTransform(_rulerCenter.X, _rulerCenter.Y));
         dc.PushTransform(new RotateTransform(_rulerAngleDeg));
 
-        var body = new SolidColorBrush(Color.FromArgb(150, 245, 197, 66));
-        var edge = new Pen(new SolidColorBrush(Color.FromArgb(220, 180, 130, 20)), 1.4);
+        // Roller scale like the photo: white/cream plastic, INCH scale
+        // along the top edge, CM scale along the bottom, soft shadow,
+        // bevel highlight and a red centre line.
+        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(75, 0, 0, 0)), null,
+            new Rect(-RulerLength / 2 + 3, -RulerWidth / 2 + 6, RulerLength, RulerWidth), 6, 6);
+        var body = new LinearGradientBrush(
+            Color.FromArgb(242, 255, 255, 255), Color.FromArgb(232, 226, 232, 240), 90);
+        body.Freeze();
+        var edge = new Pen(new SolidColorBrush(Color.FromArgb(240, 100, 116, 139)), 1.5);
+        edge.Freeze();
         dc.DrawRoundedRectangle(body, edge,
-            new Rect(-RulerLength / 2, -RulerWidth / 2, RulerLength, RulerWidth), 5, 5);
+            new Rect(-RulerLength / 2, -RulerWidth / 2, RulerLength, RulerWidth), 6, 6);
+        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), 1.8),
+            new Point(-RulerLength / 2 + 6, -RulerWidth / 2 + 2.5),
+            new Point(RulerLength / 2 - 6, -RulerWidth / 2 + 2.5));
+        // Red centre line (roller scales carry one for parallel work).
+        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(200, 220, 38, 38)), 1.4),
+            new Point(-RulerLength / 2 + 8, 0), new Point(RulerLength / 2 - 8, 0));
 
-        var tickPen = new Pen(new SolidColorBrush(Color.FromArgb(230, 90, 60, 0)), 1);
-        var textBrush = new SolidColorBrush(Color.FromArgb(230, 90, 60, 0));
-        // Centimetre ticks along the top edge (37.795 DIP per cm at 96 DPI).
-        for (double cm = 0; cm * 37.795 <= RulerLength - 8; cm += 0.5)
+        var tickPen = new Pen(new SolidColorBrush(Color.FromArgb(235, 30, 41, 59)), 1);
+        tickPen.Freeze();
+        var textBrush = new SolidColorBrush(Color.FromArgb(235, 30, 41, 59));
+        textBrush.Freeze();
+        // Inch ticks along the top edge (96 DIP per inch, 1/8 steps).
+        for (double inch = 0; inch * 96 <= RulerLength - 16; inch += 0.125)
         {
-            double x = -RulerLength / 2 + 4 + cm * 37.795;
-            bool whole = Math.Abs(cm - Math.Round(cm)) < 0.01;
-            dc.DrawLine(tickPen, new Point(x, -RulerWidth / 2),
-                        new Point(x, -RulerWidth / 2 + (whole ? 13 : 8)));
-            if (whole && cm > 0)
-                DrawSmallText(dc, ((int)cm).ToString(), new Point(x - 4, -RulerWidth / 2 + 14), textBrush, 9);
-        }
-        // Inch ticks along the bottom edge (96 DIP per inch).
-        for (double inch = 0; inch * 96 <= RulerLength - 8; inch += 0.25)
-        {
-            double x = -RulerLength / 2 + 4 + inch * 96;
+            double x = -RulerLength / 2 + 8 + inch * 96;
             bool whole = Math.Abs(inch - Math.Round(inch)) < 0.01;
-            dc.DrawLine(tickPen, new Point(x, RulerWidth / 2),
-                        new Point(x, RulerWidth / 2 - (whole ? 13 : 8)));
+            bool half = Math.Abs(inch * 2 - Math.Round(inch * 2)) < 0.01;
+            dc.DrawLine(tickPen, new Point(x, -RulerWidth / 2),
+                        new Point(x, -RulerWidth / 2 + (whole ? 14 : half ? 10 : 6.5)));
             if (whole && inch > 0)
-                DrawSmallText(dc, ((int)inch).ToString(), new Point(x - 4, RulerWidth / 2 - 24), textBrush, 9);
+                DrawSmallText(dc, ((int)inch).ToString(), new Point(x - 4, -RulerWidth / 2 + 15), textBrush, 9.5);
         }
-        DrawSmallText(dc, "cm", new Point(-RulerLength / 2 + 6, -9), textBrush, 10);
-        DrawSmallText(dc, $"{_rulerAngleDeg:0}°", new Point(RulerLength / 2 - 40, -9), textBrush, 11);
+        // Centimetre/mm ticks along the bottom edge (37.795 DIP per cm).
+        for (double cm = 0; cm * 37.795 <= RulerLength - 16; cm += 0.5)
+        {
+            double x = -RulerLength / 2 + 8 + cm * 37.795;
+            bool whole = Math.Abs(cm - Math.Round(cm)) < 0.01;
+            dc.DrawLine(tickPen, new Point(x, RulerWidth / 2),
+                        new Point(x, RulerWidth / 2 - (whole ? 14 : 8)));
+            if (whole && cm > 0)
+                DrawSmallText(dc, ((int)cm).ToString(), new Point(x - 4, RulerWidth / 2 - 25), textBrush, 9.5);
+        }
+        DrawSmallText(dc, "INCH", new Point(-RulerLength / 2 + 8, -RulerWidth / 2 + 15), textBrush, 8.5);
+        DrawSmallText(dc, "CM", new Point(-RulerLength / 2 + 8, RulerWidth / 2 - 25), textBrush, 8.5);
+        DrawSmallText(dc, $"{((_rulerAngleDeg % 360) + 360) % 360:0}°",
+            new Point(RulerLength / 2 - 42, -9), textBrush, 11);
 
-        // Rotate handle at the right end.
-        dc.DrawEllipse(Brushes.White, edge, new Point(RulerLength / 2 + 18, 0), 11, 11);
-        DrawSmallText(dc, "⟳", new Point(RulerLength / 2 + 12, -8), textBrush, 13);
+        // Rotate handle at the right end (large touch target).
+        dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(80, 0, 0, 0)), null,
+            new Point(RulerLength / 2 + 20, 3.5), 14, 14);
+        dc.DrawEllipse(Brushes.White, edge, new Point(RulerLength / 2 + 18, 0), 14, 14);
+        DrawSmallText(dc, "⟳", new Point(RulerLength / 2 + 11, -10), textBrush, 15);
 
         dc.Pop();
         dc.Pop();
@@ -470,38 +531,94 @@ public sealed class PageCanvas : FrameworkElement
 
     private void DrawProtractor(DrawingContext dc)
     {
-        var body = new SolidColorBrush(Color.FromArgb(120, 125, 211, 252));
-        var edge = new Pen(new SolidColorBrush(Color.FromArgb(220, 2, 132, 199)), 1.4);
-        var geo = new StreamGeometry();
-        using (var ctx = geo.Open())
-        {
-            ctx.BeginFigure(new Point(_protractorCenter.X - ProtractorRadius, _protractorCenter.Y), true, true);
-            ctx.ArcTo(new Point(_protractorCenter.X + ProtractorRadius, _protractorCenter.Y),
-                      new Size(ProtractorRadius, ProtractorRadius), 0, false,
-                      SweepDirection.Clockwise, true, false);
-        }
-        geo.Freeze();
-        dc.DrawGeometry(body, edge, geo);
+        // Yellow translucent protractor like the photo: outer 0-180
+        // scale, inner reverse scale, degree numbers, inner cut-out
+        // semicircle and centre crosshair.
+        var centre = _protractorCenter;
+        double radius = ProtractorRadius;
+        var body = new LinearGradientBrush(
+            Color.FromArgb(205, 253, 224, 71), Color.FromArgb(185, 250, 204, 21), 90);
+        body.Freeze();
+        var edge = new Pen(new SolidColorBrush(Color.FromArgb(240, 202, 138, 4)), 1.8);
+        edge.Freeze();
 
-        var tickPen = new Pen(new SolidColorBrush(Color.FromArgb(230, 7, 89, 133)), 1);
-        var textBrush = new SolidColorBrush(Color.FromArgb(230, 7, 89, 133));
-        for (int deg = 0; deg <= 180; deg += 10)
+        StreamGeometry Semicircle(double r)
+        {
+            var geo = new StreamGeometry { FillRule = FillRule.EvenOdd };
+            using var ctx = geo.Open();
+            ctx.BeginFigure(new Point(centre.X - r, centre.Y), true, true);
+            ctx.ArcTo(new Point(centre.X + r, centre.Y), new Size(r, r), 0, false,
+                SweepDirection.Clockwise, true, false);
+            geo.Freeze();
+            return geo;
+        }
+
+        dc.PushTransform(new TranslateTransform(3, 6));
+        dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(65, 0, 0, 0)), null, Semicircle(radius));
+        dc.Pop();
+
+        // Body with inner cut-out (EvenOdd: outer + inner semicircle).
+        var bodyGeo = new StreamGeometry { FillRule = FillRule.EvenOdd };
+        using (var ctx = bodyGeo.Open())
+        {
+            ctx.BeginFigure(new Point(centre.X - radius, centre.Y), true, true);
+            ctx.ArcTo(new Point(centre.X + radius, centre.Y), new Size(radius, radius),
+                0, false, SweepDirection.Clockwise, true, false);
+            double inner = radius * 0.52;
+            ctx.BeginFigure(new Point(centre.X - inner, centre.Y), true, true);
+            ctx.ArcTo(new Point(centre.X + inner, centre.Y), new Size(inner, inner),
+                0, false, SweepDirection.Clockwise, true, false);
+        }
+        bodyGeo.Freeze();
+        dc.DrawGeometry(body, edge, bodyGeo);
+        // Bevel highlight along the outer rim.
+        dc.DrawGeometry(null,
+            new Pen(new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), 2),
+            Semicircle(radius - 3));
+
+        var tickPen = new Pen(new SolidColorBrush(Color.FromArgb(235, 113, 63, 18)), 1);
+        tickPen.Freeze();
+        var textBrush = new SolidColorBrush(Color.FromArgb(240, 113, 63, 18));
+        textBrush.Freeze();
+        for (int deg = 0; deg <= 180; deg += 5)
         {
             double rad = deg * Math.PI / 180;
-            var outer = new Point(_protractorCenter.X - Math.Cos(rad) * ProtractorRadius,
-                                  _protractorCenter.Y - Math.Sin(rad) * ProtractorRadius);
-            var inner = new Point(_protractorCenter.X - Math.Cos(rad) * (ProtractorRadius - 12),
-                                  _protractorCenter.Y - Math.Sin(rad) * (ProtractorRadius - 12));
-            dc.DrawLine(tickPen, inner, outer);
-            if (deg % 30 == 0)
+            double cos = Math.Cos(rad), sin = Math.Sin(rad);
+            bool ten = deg % 10 == 0;
+            // Outer scale ticks.
+            dc.DrawLine(tickPen,
+                new Point(centre.X - cos * (radius - (ten ? 16 : 10)),
+                          centre.Y - sin * (radius - (ten ? 16 : 10))),
+                new Point(centre.X - cos * radius, centre.Y - sin * radius));
+            // Inner reverse-scale ticks.
+            double innerR = radius * 0.62;
+            dc.DrawLine(tickPen,
+                new Point(centre.X - cos * innerR, centre.Y - sin * innerR),
+                new Point(centre.X - cos * (innerR + (ten ? 12 : 7)),
+                          centre.Y - sin * (innerR + (ten ? 12 : 7))));
+            if (ten)
             {
-                var label = new Point(_protractorCenter.X - Math.Cos(rad) * (ProtractorRadius - 30) - 8,
-                                      _protractorCenter.Y - Math.Sin(rad) * (ProtractorRadius - 30) - 7);
-                DrawSmallText(dc, deg.ToString(), label, textBrush, 10);
+                // Outer numbers 0..180 left-to-right, inner numbers
+                // reversed, like a real protractor.
+                var outerLabel = new Point(
+                    centre.X - cos * (radius - 30) - (deg >= 100 ? 11 : 7),
+                    centre.Y - sin * (radius - 30) - 7);
+                DrawSmallText(dc, deg.ToString(), outerLabel, textBrush, 10.5);
+                var innerLabel = new Point(
+                    centre.X - cos * (radius * 0.62 + 24) - (180 - deg >= 100 ? 10 : 6),
+                    centre.Y - sin * (radius * 0.62 + 24) - 6);
+                DrawSmallText(dc, (180 - deg).ToString(), innerLabel, textBrush, 9);
             }
         }
-        // Centre hub = drag handle.
-        dc.DrawEllipse(Brushes.White, edge, _protractorCenter, 9, 9);
+        // Baseline + centre crosshair + drag hub.
+        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(220, 113, 63, 18)), 1.6),
+            new Point(centre.X - radius, centre.Y), new Point(centre.X + radius, centre.Y));
+        dc.DrawLine(tickPen, new Point(centre.X - 14, centre.Y), new Point(centre.X + 14, centre.Y));
+        dc.DrawLine(tickPen, new Point(centre.X, centre.Y - 14), new Point(centre.X, centre.Y + 6));
+        dc.DrawEllipse(Brushes.White, edge, centre, 10, 10);
+        dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(202, 138, 4)), null, centre, 3, 3);
+        DrawSmallText(dc, "PROTRACTOR", new Point(centre.X - 34, centre.Y - radius * 0.40),
+            textBrush, 9.5);
     }
 
     private void DrawLaser(DrawingContext dc)
@@ -559,29 +676,47 @@ public sealed class PageCanvas : FrameworkElement
         return Math.Abs(l.X) <= RulerLength / 2 && Math.Abs(l.Y) < RulerWidth / 2 - 10;
     }
 
-    /// <summary>If the point starts near a ruler long edge, return that edge's local Y for snapping.</summary>
-    private bool TryRulerSnap(Point screen, out double edgeY)
+    /// <summary>All overlay edges the pen can snap to (screen DIP):
+    /// roller-scale long edges plus geometry-box edges.</summary>
+    private List<(Point A, Point B)> SnapSegments()
     {
-        edgeY = 0;
-        if (!_rulerVisible) return false;
-        var l = RulerLocal(screen);
-        if (Math.Abs(l.X) > RulerLength / 2 + 6) return false;
-        foreach (double edge in new[] { -RulerWidth / 2, RulerWidth / 2 })
+        var segments = new List<(Point, Point)>();
+        if (_rulerVisible)
         {
-            if (Math.Abs(l.Y - edge) <= 16)
-            {
-                edgeY = edge;
-                return true;
-            }
+            foreach (double edge in new[] { -RulerWidth / 2, RulerWidth / 2 })
+                segments.Add((RulerToScreen(new Point(-RulerLength / 2, edge)),
+                              RulerToScreen(new Point(RulerLength / 2, edge))));
         }
-        return false;
+        segments.AddRange(GeometrySnapSegments());
+        return segments;
     }
 
-    private Point SnapScreenToRulerEdge(Point screen)
+    /// <summary>If the pen starts within 16 DIP of an overlay edge,
+    /// remember that edge so the stroke glues to it (straight lines
+    /// along ruler / set square / drafter, like real geometry work).</summary>
+    private bool TryBeginEdgeSnap(Point screen)
     {
-        var l = RulerLocal(screen);
-        l.X = Math.Clamp(l.X, -RulerLength / 2 - 40, RulerLength / 2 + 40);
-        return RulerToScreen(new Point(l.X, _snapEdgeY));
+        _snapSegment = null;
+        double best = 16;
+        foreach (var seg in SnapSegments())
+        {
+            var (_, dist) = GeometryMath.ProjectOnSegment(
+                screen.X, screen.Y, seg.A.X, seg.A.Y, seg.B.X, seg.B.Y);
+            if (dist < best)
+            {
+                best = dist;
+                _snapSegment = seg;
+            }
+        }
+        return _snapSegment != null;
+    }
+
+    private Point SnapToEdge(Point screen)
+    {
+        if (_snapSegment is not { } seg) return screen;
+        var (point, _) = GeometryMath.ProjectOnSegment(
+            screen.X, screen.Y, seg.A.X, seg.A.Y, seg.B.X, seg.B.Y);
+        return new Point(point.X, point.Y);
     }
 
     // ----- Mouse input -----
@@ -604,6 +739,7 @@ public sealed class PageCanvas : FrameworkElement
     protected override void OnStylusDown(StylusDownEventArgs e)
     {
         _stylusDown = true;
+        EndPalmErase(); // stylus wins: commit any rub, never erase while writing
         base.OnStylusDown(e); // promotes to mouse: stylus draws with pen tool
     }
 
@@ -623,7 +759,7 @@ public sealed class PageCanvas : FrameworkElement
         _downOffset = ViewOffset;
         _pointerMoved = false;
         _altAtDown = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
-        _snapToRuler = false;
+        _snapSegment = null;
 
         // Slide bitmap still loading: previous page is on screen, so ink
         // tools pause briefly (pan/zoom still work) — no wrong-page ink.
@@ -635,6 +771,12 @@ public sealed class PageCanvas : FrameworkElement
             return;
         }
 
+        // Geometry-box tools win over ink tools while active.
+        if (Tool != ToolKind.Laser && GeometryMouseDown(pos, PressureOf(e)))
+        {
+            e.Handled = true;
+            return;
+        }
         // Overlay handles win over tools (but not over the laser).
         if (Tool != ToolKind.Laser && NearRulerRotateHandle(pos))
         {
@@ -660,8 +802,8 @@ public sealed class PageCanvas : FrameworkElement
                     break;
                 case ToolKind.Pen:
                 case ToolKind.Highlighter:
-                    _snapToRuler = Tool == ToolKind.Pen && TryRulerSnap(pos, out _snapEdgeY);
-                    _liveStroke = NewStroke(_snapToRuler ? SnapScreenToRulerEdge(pos) : pos, PressureOf(e));
+                    bool snapped = Tool == ToolKind.Pen && TryBeginEdgeSnap(pos);
+                    _liveStroke = NewStroke(snapped ? SnapToEdge(pos) : pos, PressureOf(e));
                     _drag = DragMode.Draw;
                     InvalidateVisual();
                     break;
@@ -706,7 +848,7 @@ public sealed class PageCanvas : FrameworkElement
         if (SelectionBoundsPage() is { } b)
         {
             var handle = PageToScreen(b.MaxX, b.MaxY);
-            if (Math.Abs(pos.X - handle.X) <= 12 && Math.Abs(pos.Y - handle.Y) <= 12)
+            if (Math.Abs(pos.X - handle.X) <= 18 && Math.Abs(pos.Y - handle.Y) <= 18)
             {
                 _drag = DragMode.SelectScale;
                 _scaleAnchor = new Point(b.MinX, b.MinY);
@@ -734,6 +876,8 @@ public sealed class PageCanvas : FrameworkElement
     {
         base.OnMouseMove(e);
         var pos = e.GetPosition(this);
+        if (GeometryMouseMove(pos, e.LeftButton == MouseButtonState.Pressed))
+            return;
 
         switch (_drag)
         {
@@ -798,7 +942,7 @@ public sealed class PageCanvas : FrameworkElement
             case DragMode.Draw:
                 if (_liveStroke != null && e.LeftButton == MouseButtonState.Pressed)
                 {
-                    var effective = _snapToRuler ? SnapScreenToRulerEdge(pos) : pos;
+                    var effective = _snapSegment != null ? SnapToEdge(pos) : pos;
                     var p = ScreenToPage(effective);
                     var last = _liveStroke.Points[^1];
                     if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.35)
@@ -819,6 +963,11 @@ public sealed class PageCanvas : FrameworkElement
         base.OnMouseLeftButtonUp(e);
         var pos = e.GetPosition(this);
         ReleaseMouseCapture();
+        if (GeometryMouseUp(pos))
+        {
+            e.Handled = true;
+            return;
+        }
 
         switch (_drag)
         {
@@ -836,7 +985,14 @@ public sealed class PageCanvas : FrameworkElement
                         ? stroke.Points.Count > 0
                         : ShapeGeometry.Bounds(stroke) is var b &&
                           (b.MaxX - b.MinX > 2 || b.MaxY - b.MinY > 2);
-                    if (bigEnough) StrokeCompleted?.Invoke(stroke);
+                    if (bigEnough)
+                    {
+                        // Store the smoothed path: screen ink, autosave
+                        // and export all show the same Note-style curve.
+                        if (stroke.Kind == ShapeKind.Freehand)
+                            stroke.Points = InkSmoothing.Smooth(stroke.Points);
+                        StrokeCompleted?.Invoke(stroke);
+                    }
                     InvalidateVisual();
                 }
                 break;
@@ -854,6 +1010,7 @@ public sealed class PageCanvas : FrameworkElement
                 _selected.Clear();
                 if (maxX - minX > 2 || maxY - minY > 2)
                     _selected.AddRange(Strokes.Where(s => ShapeGeometry.IntersectsRect(s, minX, minY, maxX, maxY)));
+                SelectionChanged?.Invoke();
                 InvalidateVisual();
                 break;
             }
@@ -885,7 +1042,11 @@ public sealed class PageCanvas : FrameworkElement
     {
         base.OnMouseRightButtonDown(e);
         var pos = e.GetPosition(this);
-        if (Tool == ToolKind.Pointer)
+        if (CancelCompass())
+        {
+            // Right-click cancels the compass: no ink, back to pen.
+        }
+        else if (Tool == ToolKind.Pointer)
             ZoomAt(pos, 0.8); // right-click = zoom out, anchored
         else if (Tool != ToolKind.Laser)
             RadialMenuRequested?.Invoke(pos); // Air Command-style quick menu
@@ -926,7 +1087,11 @@ public sealed class PageCanvas : FrameworkElement
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
-        if (_rulerVisible && !ctrl && (InsideRulerBody(pos) || NearRulerRotateHandle(pos)))
+        if (!ctrl && GeometryMouseWheel(pos, e.Delta, shift))
+        {
+            // geometry overlay rotated
+        }
+        else if (_rulerVisible && !ctrl && (InsideRulerBody(pos) || NearRulerRotateHandle(pos)))
         {
             _rulerAngleDeg += (e.Delta > 0 ? 2 : -2) * (shift ? 5 : 1);
             InvalidateVisual();
@@ -986,24 +1151,59 @@ public sealed class PageCanvas : FrameworkElement
         PageChangeRequested?.Invoke(direction);
     }
 
-    // ----- Touch: one finger pans (never draws), with inertia -----
+    // ----- Touch: one finger pans (never draws), with inertia.
+    // Whole hand (3+ contacts, or one large palm contact) = duster:
+    // palm erase. Stylus contact never triggers it. -----
+
+    private static double ContactSize(TouchEventArgs e, UIElement relativeTo)
+    {
+        try
+        {
+            var size = e.GetTouchPoint(relativeTo).Size;
+            return Math.Max(size.Width, size.Height);
+        }
+        catch { return 0; } // board does not report contact size
+    }
 
     protected override void OnTouchDown(TouchEventArgs e)
     {
         if (_stylusDown) { base.OnTouchDown(e); return; } // stylus draws via mouse promotion
         _inertiaTimer.Stop();
-        _touchId = e.TouchDevice.Id;
-        _touchLast = e.GetTouchPoint(this).Position;
-        _touchLastAt = DateTime.UtcNow;
-        _touchVelocity = new Vector(0, 0);
+        var pos = e.GetTouchPoint(this).Position;
+        _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
         e.TouchDevice.Capture(this);
         e.Handled = true; // prevents promotion to mouse (no accidental strokes)
+
+        if (TryStartPalmErase()) return;
+        if (_touches.Count == 1)
+        {
+            // One finger: pan, exactly as before.
+            _touchId = e.TouchDevice.Id;
+            _touchLast = pos;
+            _touchLastAt = DateTime.UtcNow;
+            _touchVelocity = new Vector(0, 0);
+        }
+        else
+        {
+            // Two fingers: pause panning (third finger starts the duster).
+            _touchId = null;
+        }
     }
 
     protected override void OnTouchMove(TouchEventArgs e)
     {
-        if (_touchId == null || e.TouchDevice.Id != _touchId) { base.OnTouchMove(e); return; }
+        if (_stylusDown || !_touches.ContainsKey(e.TouchDevice.Id))
+        {
+            base.OnTouchMove(e);
+            return;
+        }
         var pos = e.GetTouchPoint(this).Position;
+        _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
+        e.Handled = true;
+
+        if (_palmActive) { PalmEraseStep(); return; }
+        if (TryStartPalmErase()) return;
+        if (_touchId == null || e.TouchDevice.Id != _touchId) return;
         var now = DateTime.UtcNow;
         double dt = Math.Max(0.001, (now - _touchLastAt).TotalSeconds);
         var delta = pos - _touchLast;
@@ -1011,20 +1211,114 @@ public sealed class PageCanvas : FrameworkElement
         _touchLast = pos;
         _touchLastAt = now;
         ApplyPanDelta(delta.X, delta.Y); // lock-aware: vertical-only in fullscreen
-        e.Handled = true;
     }
 
     protected override void OnTouchUp(TouchEventArgs e)
     {
-        if (_touchId == null || e.TouchDevice.Id != _touchId) { base.OnTouchUp(e); return; }
-        _touchId = null;
+        bool wasPan = _touchId != null && e.TouchDevice.Id == _touchId;
+        _touches.Remove(e.TouchDevice.Id);
         e.TouchDevice.Capture(null);
+        if (_palmActive)
+        {
+            // Rub session ends when the hand fully lifts; one undo unit.
+            if (_touches.Count == 0) EndPalmErase();
+            else PalmEraseStep();
+            e.Handled = true;
+            return;
+        }
+        if (!wasPan) { base.OnTouchUp(e); return; }
+        _touchId = null;
         if (_touchVelocity.Length > 60 && LockMode != MoveLock.Locked)
         {
             _inertiaVelocity = _touchVelocity;
             _inertiaTimer.Start();
         }
         e.Handled = true;
+    }
+
+    /// <summary>Starts palm erase if the current contacts look like a
+    /// whole hand. Returns true when the gesture is now a duster.</summary>
+    private bool TryStartPalmErase()
+    {
+        if (_palmActive) return true;
+        if (PageSwapPending) return false; // never erase the wrong page
+        double maxSize = _touches.Count == 0 ? 0 : _touches.Values.Max(t => t.Size);
+        if (!PalmLogic.IsPalm(_touches.Count, maxSize, _stylusDown)) return false;
+        _palmActive = true;
+        _touchId = null; // panning stops, duster takes over
+        _inertiaTimer.Stop();
+        _palmErased.Clear();
+        var (cx, cy, _) = PalmLogic.Centroid(
+            _touches.Values.Select(t => (t.Pos.X, t.Pos.Y)).ToList());
+        _palmPos = new Point(cx, cy); // rub path starts at the hand
+        PalmEraseStep();
+        return true;
+    }
+
+    private void PalmEraseStep()
+    {
+        if (!_palmActive || _touches.Count == 0) return;
+        var points = _touches.Values.Select(t => (t.Pos.X, t.Pos.Y)).ToList();
+        var (cx, cy, spread) = PalmLogic.Centroid(points);
+        double maxSize = _touches.Values.Max(t => t.Size);
+        var centre = new Point(cx, cy);
+        _palmRadius = PalmLogic.EraseRadius(spread, maxSize);
+
+        // Erase along the rub path so fast rubs leave no gaps.
+        double dist = (centre - _palmPos).Length;
+        int steps = Math.Max(1, (int)Math.Ceiling(dist / Math.Max(12, _palmRadius * 0.4)));
+        for (int i = 1; i <= steps; i++)
+        {
+            var at = new Point(
+                _palmPos.X + (centre.X - _palmPos.X) * i / steps,
+                _palmPos.Y + (centre.Y - _palmPos.Y) * i / steps);
+            EraseInRadius(at, _palmRadius);
+        }
+        _palmPos = centre;
+        InvalidateVisual(); // duster feedback follows the hand
+    }
+
+    private void EraseInRadius(Point screenCentre, double radiusDip)
+    {
+        var p = ScreenToPage(screenCentre);
+        double threshold = radiusDip / ViewScale;
+        var hits = Strokes
+            .Where(s => !_palmErased.Contains(s) &&
+                        ShapeGeometry.DistanceToOutline(s, p.X, p.Y) <= threshold + s.Width / 2)
+            .ToList();
+        if (hits.Count == 0) return;
+        _palmErased.AddRange(hits);
+        Strokes = Strokes.Except(hits).ToList(); // hide immediately
+    }
+
+    /// <summary>Ends the rub: everything erased becomes one undoable
+    /// action (same event the eraser tool uses).</summary>
+    private void EndPalmErase()
+    {
+        if (!_palmActive) return;
+        _palmActive = false;
+        if (_palmErased.Count > 0)
+            StrokesErased?.Invoke(new List<Stroke>(_palmErased));
+        _palmErased.Clear();
+        InvalidateVisual();
+    }
+
+    private void DrawPalmFeedback(DrawingContext dc)
+    {
+        if (!_palmActive) return;
+        // Soft translucent duster area under the hand.
+        var fill = new RadialGradientBrush
+        {
+            GradientStops =
+            {
+                new GradientStop(Color.FromArgb(70, 226, 232, 240), 0),
+                new GradientStop(Color.FromArgb(28, 226, 232, 240), 0.75),
+                new GradientStop(Color.FromArgb(0, 226, 232, 240), 1),
+            }
+        };
+        dc.DrawEllipse(fill,
+            new Pen(new SolidColorBrush(Color.FromArgb(90, 148, 163, 184)), 1.5),
+            _palmPos, _palmRadius, _palmRadius);
     }
 
     // ----- Helpers -----
@@ -1043,7 +1337,7 @@ public sealed class PageCanvas : FrameworkElement
         {
             return new Stroke
             {
-                Color = "#FFFACC15",
+                Color = HighlighterColor,
                 Width = 14,
                 Opacity = 0.45,
                 PressureSensitive = false,

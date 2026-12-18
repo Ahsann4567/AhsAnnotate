@@ -13,7 +13,7 @@
   #define SourceExe "..\publish\AhsAnnotate.exe"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.2.6"
+  #define AppVersion "0.3.0"
 #endif
 
 #define AppName "AhsAnnotate"

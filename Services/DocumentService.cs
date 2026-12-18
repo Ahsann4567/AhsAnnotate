@@ -19,6 +19,10 @@ public sealed class OpenDocument
     public required IReadOnlyList<Size> PageSizes { get; init; }
 
     public int PageCount => PageSizes.Count;
+
+    /// <summary>Original page sizes as plain tuples for the pure page-sequence logic.</summary>
+    public IReadOnlyList<(double WidthPt, double HeightPt)> OriginalSizes =>
+        PageSizes.Select(s => (s.Width, s.Height)).ToList();
 }
 
 public static class DocumentService
@@ -79,6 +83,66 @@ public static class DocumentService
         using SKBitmap bitmap = Conversion.ToImage(doc.PdfBytes!, page, password: null,
             new RenderOptions(Dpi: Math.Clamp(dpi, 36, 600), WithAnnotations: true, WithFormFill: true));
         return ToBitmapSource(bitmap);
+    }
+
+    /// <summary>
+    /// Renders one page of the live sequence: an original page from the
+    /// source, or an added blank page as a solid fill of its detected
+    /// slide colour. Safe on a background thread.
+    /// </summary>
+    public static BitmapSource RenderEntry(OpenDocument doc, Models.PageEntry entry, int dpi)
+    {
+        if (entry.OriginalIndex is int index)
+            return RenderPage(doc, Math.Clamp(index, 0, doc.PageCount - 1), dpi);
+        return RenderBlankPage(entry, dpi);
+    }
+
+    /// <summary>Solid-fill bitmap for an added blank page at the given DPI.</summary>
+    public static BitmapSource RenderBlankPage(Models.PageEntry entry, int dpi)
+    {
+        double pxPerPt = Math.Clamp(dpi, 36, 600) / 72.0;
+        int widthPx = Math.Max(1, (int)Math.Round(entry.WidthPt * pxPerPt));
+        int heightPx = Math.Max(1, (int)Math.Round(entry.HeightPt * pxPerPt));
+        var (_, r, g, b) = Models.ColorMath.SplitHex(entry.FillColor);
+        var bitmap = new WriteableBitmap(widthPx, heightPx, 96, 96,
+            System.Windows.Media.PixelFormats.Bgra32, null);
+        var pixels = new byte[widthPx * heightPx * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = b;
+            pixels[i + 1] = g;
+            pixels[i + 2] = r;
+            pixels[i + 3] = 255;
+        }
+        bitmap.WritePixels(new Int32Rect(0, 0, widthPx, heightPx),
+            pixels, widthPx * 4, 0);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    /// <summary>
+    /// Detects the background colour of a rendered page bitmap (border-ring
+    /// dominant colour) so an added blank page matches the slide colour.
+    /// </summary>
+    public static string SampleBackgroundColor(BitmapSource? bitmap)
+    {
+        if (bitmap == null) return "#FFFFFFFF";
+        try
+        {
+            BitmapSource bgra = bitmap.Format == System.Windows.Media.PixelFormats.Bgra32
+                ? bitmap
+                : new FormatConvertedBitmap(bitmap,
+                    System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            int stride = bgra.PixelWidth * 4;
+            var pixels = new byte[stride * bgra.PixelHeight];
+            bgra.CopyPixels(pixels, stride, 0);
+            return Models.ColorMath.DominantBorderColor(
+                pixels, bgra.PixelWidth, bgra.PixelHeight, stride);
+        }
+        catch
+        {
+            return "#FFFFFFFF";
+        }
     }
 
     public static BitmapSource ToBitmapSource(SKBitmap bitmap)

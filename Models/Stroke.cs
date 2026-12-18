@@ -91,7 +91,13 @@ public sealed class InkPoint
 /// </summary>
 public sealed class Stroke
 {
+    /// <summary>Legacy page index (v0.1/v0.2 autosave; also written as the
+    /// current sequence index for downgrade compatibility).</summary>
     public int Page { get; set; }
+
+    /// <summary>Stable page identity (PageEntry.Id) — authoritative since
+    /// v0.3.0. Empty in legacy files; migrated from <see cref="Page"/>.</summary>
+    public string PageId { get; set; } = "";
 
     /// <summary>Freehand (default, v0.1 files) or a math/geometry shape.</summary>
     public ShapeKind Kind { get; set; } = ShapeKind.Freehand;
@@ -113,12 +119,33 @@ public sealed class Stroke
 
     [JsonIgnore]
     public bool IsShape => Kind != ShapeKind.Freehand;
+
+    /// <summary>Deep copy, optionally offset in page points (duplicate /
+    /// paste beside the original). Page identity is copied; the caller
+    /// reassigns it when pasting onto another page.</summary>
+    public Stroke Clone(double dx = 0, double dy = 0) => new()
+    {
+        Page = Page,
+        PageId = PageId,
+        Kind = Kind,
+        Color = Color,
+        Width = Width,
+        Opacity = Opacity,
+        PressureSensitive = PressureSensitive,
+        Points = Points.Select(pt => new InkPoint(pt.X + dx, pt.Y + dy, pt.P)).ToList()
+    };
 }
 
 /// <summary>Serialised annotation file for one source document.</summary>
 public sealed class AnnotationDocument
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
     public string SourcePath { get; set; } = "";
+
+    /// <summary>Live page sequence (added blank / deleted original pages).
+    /// Null/empty when the sequence is the untouched original — the common
+    /// case, and how v0.1/v0.2 files look.</summary>
+    public List<PageEntry>? Pages { get; set; }
+
     public List<Stroke> Strokes { get; set; } = new();
 }

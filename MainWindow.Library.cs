@@ -38,6 +38,41 @@ public sealed class LibraryEntry : INotifyPropertyChanged
 
     public Visibility BadgeVisibility => HasAnnotations ? Visibility.Visible : Visibility.Collapsed;
 
+    private bool _isChecked;
+    /// <summary>Multi-select checkmark state (library remove-many).</summary>
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (_isChecked == value) return;
+            _isChecked = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsChecked)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheckVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheckCircleVisibility)));
+        }
+    }
+
+    private bool _selectMode;
+    public bool SelectMode
+    {
+        get => _selectMode;
+        set
+        {
+            if (_selectMode == value) return;
+            _selectMode = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheckAreaVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CheckCircleVisibility)));
+        }
+    }
+
+    public Visibility CheckAreaVisibility =>
+        SelectMode || IsChecked ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CheckVisibility =>
+        IsChecked ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CheckCircleVisibility =>
+        SelectMode && !IsChecked ? Visibility.Visible : Visibility.Collapsed;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
@@ -58,6 +93,7 @@ public partial class MainWindow
 
     private LibraryEntry? _contextEntry;
     private MenuItem? _contextCloseItem;
+    private int _thumbContextIndex = -1;
 
     private void InitLibrary(string? initialFile)
     {
@@ -83,6 +119,51 @@ public partial class MainWindow
         // BAML connectionId reason as the context menu above.
         LibraryList.AddHandler(ButtonBase.ClickEvent,
             new RoutedEventHandler(LibraryRemove_Click));
+
+        // Thumbnail right-click menu (code-built, same connectionId rule):
+        // add a blank page after this one, or delete this page.
+        var addAfterItem = new MenuItem { Header = "＋ Add blank page after this" };
+        addAfterItem.Click += (_, _) =>
+        {
+            if (_thumbContextIndex >= 0) { GoToPage(_thumbContextIndex); AddPageAfterCurrent(); }
+        };
+        var deleteItem = new MenuItem { Header = "Delete this page (Ctrl+Z to undo)" };
+        deleteItem.Click += (_, _) =>
+        {
+            if (_thumbContextIndex >= 0) DeletePageAt(_thumbContextIndex);
+        };
+        var thumbMenu = new ContextMenu();
+        thumbMenu.Items.Add(addAfterItem);
+        thumbMenu.Items.Add(deleteItem);
+        ThumbsList.ContextMenu = thumbMenu;
+        ThumbsList.ContextMenuOpening += (_, e) =>
+        {
+            var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+            _thumbContextIndex = item != null
+                ? ThumbsList.ItemContainerGenerator.IndexFromContainer(item)
+                : -1;
+            if (_thumbContextIndex < 0) e.Handled = true;
+        };
+        // Red trash icon on the selected thumbnail (smartboard delete
+        // without right-click): attached handler, Tag = slide index.
+        ThumbsList.AddHandler(ButtonBase.ClickEvent,
+            new RoutedEventHandler(ThumbAction_Click));
+        // Multi-select tap handling (checkmarks) for slides + library.
+        ThumbsList.PreviewMouseLeftButtonDown += ThumbsList_PreviewMouseDown;
+        ThumbsList.PreviewMouseLeftButtonUp += ThumbsList_PreviewMouseUp;
+        LibraryList.PreviewMouseLeftButtonDown += LibraryList_PreviewMouseDown;
+        LibraryList.PreviewMouseLeftButtonUp += LibraryList_PreviewMouseUp;
+
+        // Delete key inside the thumbnail panel deletes the selected page.
+        ThumbsList.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Delete &&
+                (_thumbCheckedIds.Count > 0 || ThumbsList.SelectedIndex >= 0))
+            {
+                ThumbDelete_Click(this, e);
+                e.Handled = true;
+            }
+        };
         var view = CollectionViewSource.GetDefaultView(_library);
         view.Filter = item =>
         {
@@ -128,7 +209,7 @@ public partial class MainWindow
             {
                 foreach (var e in (previous?.Entries ?? new List<SessionEntry>())
                              .Where(e => e != null && File.Exists(e.Path)))
-                    _library.Add(new LibraryEntry { Path = e.Path, Page = e.Page, Visited = true });
+                    _library.Add(new LibraryEntry { Path = e.Path, Page = e.Page, Visited = true, SelectMode = _librarySelectMode });
                 UpdateLibraryTitle();
                 RefreshBadgesAsync();
                 var active = _library.FirstOrDefault(e =>
@@ -175,11 +256,13 @@ public partial class MainWindow
     private void SaveCurrentSync()
     {
         if (_doc == null || string.IsNullOrEmpty(_doc.SourcePath)) return;
-        AnnotationStore.Save(_doc.SourcePath, _strokes ?? new List<Models.Stroke>());
+        AnnotationStore.Save(_doc.SourcePath, _strokes ?? new List<Models.Stroke>(),
+            _pages, _doc.PageCount);
         if (_activeEntry != null)
         {
             _activeEntry.Page = _page;
-            _activeEntry.HasAnnotations = (_strokes?.Count ?? 0) > 0;
+            _activeEntry.HasAnnotations = (_strokes?.Count ?? 0) > 0 ||
+                Models.PageSequence.IsModified(_pages, _doc.PageCount);
         }
     }
 
@@ -203,7 +286,7 @@ public partial class MainWindow
         var added = new List<LibraryEntry>();
         foreach (string file in newFiles)
         {
-            var entry = new LibraryEntry { Path = file };
+            var entry = new LibraryEntry { Path = file, SelectMode = _librarySelectMode };
             _library.Add(entry);
             added.Add(entry);
         }
@@ -284,9 +367,12 @@ public partial class MainWindow
             _activeEntry = entry;
             ClearRenderCache(); // cache belongs to the outgoing document
             _doc = doc; // previous document's bytes are released here
-            _page = Math.Clamp(entry.Page, 0, doc.PageCount - 1);
-            _strokes = AnnotationStore.Load(entry.Path);
-            entry.HasAnnotations = _strokes.Count > 0;
+            var loaded = AnnotationStore.LoadDocument(entry.Path, doc.OriginalSizes);
+            _pages = loaded.Pages;
+            _strokes = loaded.Strokes;
+            _page = Math.Clamp(entry.Page, 0, Math.Max(0, _pages.Count - 1));
+            entry.HasAnnotations = _strokes.Count > 0 ||
+                Models.PageSequence.IsModified(_pages, doc.PageCount);
             _undo.Clear();
             _redo.Clear();
             _thumbCts?.Cancel();
@@ -298,6 +384,9 @@ public partial class MainWindow
             CloseFileBtn.Visibility = Visibility.Visible;
             ExportPdfBtn.IsEnabled = true;
             ExportPngBtn.IsEnabled = true;
+            if (AddPageBtn != null) AddPageBtn.IsEnabled = true;
+            if (DeletePageBtn != null) DeletePageBtn.IsEnabled = true;
+            if (AddPageToolbarBtn != null) AddPageToolbarBtn.IsEnabled = true;
             ThumbsPanel.Visibility = Visibility.Collapsed;
             ClosePopovers();
             BuildThumbnails();
@@ -315,7 +404,7 @@ public partial class MainWindow
 
             // Suggestion banner when previous annotation came back.
             RestoreBanner.Visibility =
-                _strokes.Count > 0 && !_fullscreen && !_bannerDismissed.Contains(entry.Path)
+                entry.HasAnnotations && !_fullscreen && !_bannerDismissed.Contains(entry.Path)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
 
@@ -349,6 +438,10 @@ public partial class MainWindow
     private async void LibraryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressLibrarySelection) return;
+        // Multi-select gestures toggle checkmarks only; no activation.
+        if (_librarySelectMode ||
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+            return;
         if (LibraryList.SelectedItem is LibraryEntry entry)
             await ActivateEntryAsync(entry);
     }
@@ -365,6 +458,18 @@ public partial class MainWindow
     private void LibrarySearch_TextChanged(object sender, TextChangedEventArgs e) =>
         CollectionViewSource.GetDefaultView(_library).Refresh();
 
+    /// <summary>Trash / colour icon tap on the selected thumbnail
+    /// (attached handler; Tag = "trash:{index}" or "colour:{index}").</summary>
+    private void ThumbAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not Button { Tag: string tag }) return;
+        var parts = tag.Split(':');
+        if (parts.Length != 2 || !int.TryParse(parts[1], out int index)) return;
+        e.Handled = true;
+        if (parts[0] == "trash") DeletePageAt(index);
+        else if (parts[0] == "colour") OpenPageColour(index);
+    }
+
     private async void LibraryRemove_Click(object sender, RoutedEventArgs e)
     {
         // Attached handler on LibraryList: the button is e.OriginalSource.
@@ -373,31 +478,40 @@ public partial class MainWindow
         var entry = _library.FirstOrDefault(x =>
             string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         if (entry == null) return;
-
-        bool wasActive = ReferenceEquals(entry, _activeEntry);
-        if (wasActive) SaveCurrentSync();
-        _library.Remove(entry);
-        if (wasActive) _page = 0;
-        UpdateLibraryTitle();
-        SaveSession();
-
-        if (wasActive)
-        {
-            _activeEntry = null;
-            _doc = null;
-            _strokes = new List<Models.Stroke>();
-            var next = _library.FirstOrDefault();
-            if (next != null)
-            {
-                await ActivateEntryAsync(next);
-            }
-            else
-            {
-                ShowStartScreen();
-            }
-        }
+        await RemoveLibraryEntriesAsync(new[] { entry });
     }
 
+    /// <summary>
+    /// Removes entries from the library only: files on disk and their
+    /// annotation autosaves are untouched. If the open file is among
+    /// them, the next remaining file opens (or the start screen).
+    /// </summary>
+    private async Task RemoveLibraryEntriesAsync(IReadOnlyList<LibraryEntry> entries)
+    {
+        if (entries.Count == 0) return;
+        bool activeRemoved = _activeEntry != null && entries.Contains(_activeEntry);
+        if (activeRemoved) SaveCurrentSync();
+        foreach (var entry in entries)
+        {
+            entry.IsChecked = false;
+            _library.Remove(entry);
+        }
+        UpdateLibraryTitle();
+        UpdateLibraryHeader();
+        SaveSession();
+
+        if (!activeRemoved) return;
+        _activeEntry = null;
+        _page = 0;
+        _doc = null;
+        _pages = new List<Models.PageEntry>();
+        _strokes = new List<Models.Stroke>();
+        var next = _library.FirstOrDefault();
+        if (next != null)
+            await ActivateEntryAsync(next);
+        else
+            ShowStartScreen();
+    }
 
     // ----- Close current file (back to start, app stays open) -----
 
@@ -420,6 +534,7 @@ public partial class MainWindow
         _activeEntry = null;
         _page = 0;
         _doc = null;
+        _pages = new List<Models.PageEntry>();
         _strokes = new List<Models.Stroke>();
         _undo.Clear();
         _redo.Clear();
@@ -436,7 +551,7 @@ public partial class MainWindow
         _thumbsLoaded = false;
         ClearRenderCache();
         _displayedDoc = null;
-        _displayedPage = -1;
+        _displayedPageId = null;
         Canvas.SetPage(null, new Size(0, 0), Array.Empty<Models.Stroke>());
         StartScreen.Visibility = Visibility.Visible;
         CloseFileBtn.Visibility = Visibility.Collapsed;
@@ -447,6 +562,9 @@ public partial class MainWindow
         Title = "AhsAnnotate";
         ExportPdfBtn.IsEnabled = false;
         ExportPngBtn.IsEnabled = false;
+        if (AddPageBtn != null) AddPageBtn.IsEnabled = false;
+        if (DeletePageBtn != null) DeletePageBtn.IsEnabled = false;
+        if (AddPageToolbarBtn != null) AddPageToolbarBtn.IsEnabled = false;
         // No document: just clear stale thumbnails, never rebuild them.
         _thumbs.Clear();
         if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
@@ -540,17 +658,22 @@ public partial class MainWindow
                 try
                 {
                     string output = LibraryLogic.BatchOutputPath(outputFolder, entry.Path, claimed);
-                    var strokes = isActive ? _strokes.ToList() : null;
+                    var activeStrokes = isActive ? _strokes.ToList() : null;
+                    var activePages = isActive ? _pages.ToList() : null;
                     await Task.Run(() =>
                     {
-                        var docStrokes = strokes ?? AnnotationStore.Load(entry.Path);
-                        if (docStrokes.Count == 0)
-                            throw new InvalidOperationException("no annotations");
                         string ext = Path.GetExtension(entry.Path).ToLowerInvariant();
                         var doc = ext == ".pdf"
                             ? DocumentService.OpenPdf(entry.Path, File.ReadAllBytes(entry.Path), entry.Name)
                             : DocumentService.OpenImage(entry.Path);
-                        ExportService.ExportPdf(doc, docStrokes, output);
+                        var loaded = activeStrokes != null && activePages != null
+                            ? new LoadedAnnotations(activePages, activeStrokes)
+                            : AnnotationStore.LoadDocument(entry.Path, doc.OriginalSizes);
+                        bool modified = Models.PageSequence.IsModified(
+                            loaded.Pages, doc.PageCount);
+                        if (loaded.Strokes.Count == 0 && !modified)
+                            throw new InvalidOperationException("no annotations");
+                        ExportService.ExportPdf(doc, loaded.Pages, loaded.Strokes, output);
                         // doc (with its bytes) goes out of scope here: one at a time.
                     }, token);
                     exported++;
@@ -619,7 +742,7 @@ public partial class MainWindow
     private void ShowGoToOverlay()
     {
         if (_doc == null) return;
-        GoToLabel.Text = $"Go to slide (1–{_doc.PageCount})";
+        GoToLabel.Text = $"Go to slide (1–{LivePageCount})";
         GoToBigBox.Text = (_page + 1).ToString();
         GoToOverlay.Visibility = Visibility.Visible;
         GoToBigBox.Focus();

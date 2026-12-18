@@ -18,36 +18,67 @@ namespace AhsAnnotate.Services;
 /// </summary>
 public static class ExportService
 {
-    public static void ExportPdf(OpenDocument doc, IReadOnlyCollection<Stroke> strokes, string outputPath)
+    /// <summary>
+    /// Exports exactly the live page sequence: original pages imported
+    /// untouched, added blank pages created at the same size with their
+    /// detected slide-colour fill, deleted original pages absent, ink on
+    /// top of its own page (stable PageId). The source file is never
+    /// modified.
+    /// </summary>
+    public static void ExportPdf(OpenDocument doc, IReadOnlyList<PageEntry> pages,
+                                 IReadOnlyCollection<Stroke> strokes, string outputPath)
     {
         using var output = new PdfDocument();
         output.Info.Title = Path.GetFileNameWithoutExtension(doc.DisplayName) + " (annotated)";
         output.Info.Author = "AhsAn (Ahsanul Haque)";
         output.Info.Creator = "AhsAnnotate";
 
-        if (doc.IsImage)
+        var strokeList = strokes.ToList();
+        PageSequence.AssignStrokePageIds(strokeList);
+        var plan = PageSequence.BuildExportPlan(pages, strokeList);
+
+        using var input = doc.IsImage
+            ? null
+            : PdfReader.Open(new MemoryStream(doc.PdfBytes!), PdfDocumentOpenMode.Import);
+
+        foreach (var (entry, pageStrokes) in plan)
         {
-            var size = doc.PageSizes[0];
-            var page = output.AddPage();
-            page.Width = XUnit.FromPoint(size.Width);
-            page.Height = XUnit.FromPoint(size.Height);
-            using var gfx = XGraphics.FromPdfPage(page);
-            byte[] png = EncodePng(doc.ImageBitmap!);
-            using var xImage = XImage.FromStream(() => new MemoryStream(png));
-            gfx.DrawImage(xImage, 0, 0, size.Width, size.Height);
-            DrawStrokes(gfx, strokes.Where(s => s.Page == 0));
-        }
-        else
-        {
-            using var input = PdfReader.Open(new MemoryStream(doc.PdfBytes!), PdfDocumentOpenMode.Import);
-            for (int i = 0; i < input.PageCount; i++)
+            PdfPage page;
+            if (entry.OriginalIndex is int original && input != null &&
+                original >= 0 && original < input.PageCount)
             {
-                var page = output.AddPage(input.Pages[i]);
-                var pageStrokes = strokes.Where(s => s.Page == i).ToList();
-                if (pageStrokes.Count == 0) continue;
-                using var gfx = XGraphics.FromPdfPage(page);
-                DrawStrokes(gfx, pageStrokes);
+                page = output.AddPage(input.Pages[original]);
             }
+            else if (entry.OriginalIndex is int && doc.IsImage)
+            {
+                var size = doc.PageSizes[0];
+                page = output.AddPage();
+                page.Width = XUnit.FromPoint(size.Width);
+                page.Height = XUnit.FromPoint(size.Height);
+                using var gfx = XGraphics.FromPdfPage(page);
+                byte[] png = EncodePng(doc.ImageBitmap!);
+                using var xImage = XImage.FromStream(() => new MemoryStream(png));
+                gfx.DrawImage(xImage, 0, 0, size.Width, size.Height);
+                DrawStrokes(gfx, pageStrokes);
+                continue;
+            }
+            else
+            {
+                // Added blank page: same size, slide-colour fill.
+                page = output.AddPage();
+                page.Width = XUnit.FromPoint(entry.WidthPt);
+                page.Height = XUnit.FromPoint(entry.HeightPt);
+                var (_, r, g, b) = ColorMath.SplitHex(entry.FillColor);
+                using var gfx = XGraphics.FromPdfPage(page);
+                gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, r, g, b)),
+                    0, 0, entry.WidthPt, entry.HeightPt);
+                DrawStrokes(gfx, pageStrokes);
+                continue;
+            }
+
+            if (pageStrokes.Count == 0) continue;
+            using var pageGfx = XGraphics.FromPdfPage(page);
+            DrawStrokes(pageGfx, pageStrokes);
         }
 
         output.Save(outputPath);
@@ -68,26 +99,27 @@ public static class ExportService
                 continue;
             }
 
-            if (stroke.Points.Count == 1)
+            var inkPoints = InkSmoothing.Smooth(stroke.Points);
+            if (inkPoints.Count == 1)
             {
                 double d = Math.Max(1, stroke.Width);
                 var brush = new XSolidBrush(color);
-                gfx.DrawEllipse(brush, stroke.Points[0].X - d / 2, stroke.Points[0].Y - d / 2, d, d);
+                gfx.DrawEllipse(brush, inkPoints[0].X - d / 2, inkPoints[0].Y - d / 2, d, d);
                 continue;
             }
 
             if (!stroke.PressureSensitive)
             {
                 var pen = MakePen(color, stroke.Width);
-                gfx.DrawLines(pen, stroke.Points.Select(p => new XPoint(p.X, p.Y)).ToArray());
+                gfx.DrawLines(pen, inkPoints.Select(p => new XPoint(p.X, p.Y)).ToArray());
             }
             else
             {
                 // Segment by segment so stylus pressure can vary the width.
-                for (int i = 1; i < stroke.Points.Count; i++)
+                for (int i = 1; i < inkPoints.Count; i++)
                 {
-                    var p0 = stroke.Points[i - 1];
-                    var p1 = stroke.Points[i];
+                    var p0 = inkPoints[i - 1];
+                    var p1 = inkPoints[i];
                     double width = stroke.Width * (0.6 + 0.8 * Math.Clamp((p0.P + p1.P) / 2, 0, 1));
                     var pen = MakePen(color, width);
                     gfx.DrawLine(pen, p0.X, p0.Y, p1.X, p1.Y);
@@ -114,22 +146,25 @@ public static class ExportService
     private static XPen MakePen(XColor color, double width) =>
         new(color, Math.Max(0.25, width)) { LineCap = XLineCap.Round, LineJoin = XLineJoin.Round };
 
-    /// <summary>Exports the current page, composited with its ink, as a PNG at the given DPI.</summary>
-    public static void ExportPagePng(OpenDocument doc, int page, IReadOnlyCollection<Stroke> strokes,
-        string outputPath, int dpi = 200)
+    /// <summary>Exports one sequence page (original or added blank),
+    /// composited with its ink, as a PNG at the given DPI.</summary>
+    public static void ExportPagePng(OpenDocument doc, PageEntry entry,
+        IReadOnlyCollection<Stroke> strokes, string outputPath, int dpi = 200)
     {
-        var bitmap = DocumentService.RenderPage(doc, page, dpi);
-        var sizePt = doc.PageSizes[page];
+        var bitmap = DocumentService.RenderEntry(doc, entry, dpi);
         double pxPerPt = dpi / 72.0;
-        int widthPx = Math.Max(1, (int)Math.Round(sizePt.Width * pxPerPt));
-        int heightPx = Math.Max(1, (int)Math.Round(sizePt.Height * pxPerPt));
+        int widthPx = Math.Max(1, (int)Math.Round(entry.WidthPt * pxPerPt));
+        int heightPx = Math.Max(1, (int)Math.Round(entry.HeightPt * pxPerPt));
+
+        var strokeList = strokes.ToList();
+        PageSequence.AssignStrokePageIds(strokeList);
 
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
             dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, widthPx, heightPx));
             dc.DrawImage(bitmap, new Rect(0, 0, widthPx, heightPx));
-            foreach (var stroke in strokes.Where(s => s.Page == page))
+            foreach (var stroke in PageSequence.StrokesFor(strokeList, entry))
                 DrawStrokeWpf(dc, stroke, pxPerPt);
         }
 
@@ -175,10 +210,11 @@ public static class ExportService
             return;
         }
 
-        if (stroke.Points.Count == 1)
+        var inkPoints = InkSmoothing.Smooth(stroke.Points);
+        if (inkPoints.Count == 1)
         {
             double radius = Math.Max(0.5, stroke.Width * scale / 2);
-            dc.DrawEllipse(brush, null, Map(stroke.Points[0]), radius, radius);
+            dc.DrawEllipse(brush, null, Map(inkPoints[0]), radius, radius);
             return;
         }
 
@@ -187,8 +223,8 @@ public static class ExportService
             var geometry = new StreamGeometry();
             using (var ctx = geometry.Open())
             {
-                ctx.BeginFigure(Map(stroke.Points[0]), false, false);
-                ctx.PolyLineTo(stroke.Points.Skip(1).Select(Map).ToList(), true, false);
+                ctx.BeginFigure(Map(inkPoints[0]), false, false);
+                ctx.PolyLineTo(inkPoints.Skip(1).Select(Map).ToList(), true, false);
             }
             geometry.Freeze();
             var pen = new Pen(brush, Math.Max(0.25, stroke.Width * scale))
@@ -202,10 +238,10 @@ public static class ExportService
         }
         else
         {
-            for (int i = 1; i < stroke.Points.Count; i++)
+            for (int i = 1; i < inkPoints.Count; i++)
             {
-                var p0 = stroke.Points[i - 1];
-                var p1 = stroke.Points[i];
+                var p0 = inkPoints[i - 1];
+                var p1 = inkPoints[i];
                 double width = stroke.Width * scale * (0.6 + 0.8 * Math.Clamp((p0.P + p1.P) / 2, 0, 1));
                 var pen = new Pen(brush, Math.Max(0.25, width))
                 {

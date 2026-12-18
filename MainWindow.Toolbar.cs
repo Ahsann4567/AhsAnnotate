@@ -3,7 +3,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using AhsAnnotate.Controls;
 using AhsAnnotate.Models;
+using AhsAnnotate.Services;
 
 namespace AhsAnnotate;
 
@@ -25,21 +27,28 @@ public partial class MainWindow
     private readonly List<(Button Button, ShapeKind Kind)> _shapeButtons = new();
     private ShapeKind _shape = ShapeKind.Line;
 
+    /// <summary>Tool to return to when the one-shot compass finishes.</summary>
+    private ToolKind _toolBeforeCompass = ToolKind.Pen;
+
     private string _color = "#FFDC2626";
+    private string _highlighterColor = "#FFFACC15";
+    private List<string> _recentColors = new();
+    private bool _syncingColor;
     private double _thickness = 3.0;
     private PenType _penType = PenType.Fountain;
     private ToolKind _tool = ToolKind.Pen;
 
     private bool _toolbarDragging;
+    private bool _toolbarDragMoved;
     private Point _toolbarDragStart;
     private Point _toolbarStartPos;
 
     private void BuildToolbar()
     {
         foreach (var color in MainColors)
-            ColorPanel?.Children.Add(MakeColorDot(color, 21));
+            ColorPanel?.Children.Add(MakeColorDot(color, 24));
         foreach (var color in PaletteColors)
-            PopColorPanel?.Children.Add(MakeColorDot(color, 24));
+            PopColorPanel?.Children.Add(MakeColorDot(color, 28));
 
         foreach (var thickness in Thicknesses)
         {
@@ -54,7 +63,7 @@ public partial class MainWindow
             var button = new Button
             {
                 Style = (Style)Resources["ToolButton"],
-                Width = 30,
+                Width = 36,
                 Content = line,
                 ToolTip = $"Pen thickness {thickness:0.#}"
             };
@@ -81,6 +90,7 @@ public partial class MainWindow
             {
                 Style = (Style)Application.Current.Resources["LabelButton"],
                 Content = content,
+                MinHeight = 48,
                 Margin = new Thickness(3),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
@@ -113,6 +123,7 @@ public partial class MainWindow
             {
                 Style = (Style)Application.Current.Resources["LabelButton"],
                 Content = label,
+                MinHeight = 46,
                 Margin = new Thickness(3),
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 ToolTip = "Drag on the page to draw; Shift constrains"
@@ -142,6 +153,23 @@ public partial class MainWindow
         UpdateColorDots();
         UpdateThicknessButtons();
         UpdatePenTypeButtons();
+
+        InitColorWheel();
+        if (Canvas != null)
+        {
+            Canvas.GeoToolChanged += SyncGeometryButtons;
+            // Compass done: instrument away, drawn shape stays selected
+            // (move/resize/duplicate). Cancelled: back to previous tool.
+            Canvas.CompassOneShotEnded += completed =>
+            {
+                _compassSelectionActive = completed;
+                SelectTool(completed ? ToolKind.Select : _toolBeforeCompass);
+                SyncGeometryButtons();
+                UpdateSelectionBar();
+            };
+            Canvas.SelectionChanged += UpdateSelectionBar;
+        }
+        SyncGeometryButtons();
 
         if (Grip != null)
         {
@@ -173,11 +201,9 @@ public partial class MainWindow
         };
         button.Click += (_, _) =>
         {
-            _color = colorHex;
-            if (Canvas != null) Canvas.CurrentColor = colorHex;
             if (_tool is ToolKind.Pointer or ToolKind.Eraser or ToolKind.Select or ToolKind.Laser)
                 SelectTool(ToolKind.Pen);
-            UpdateColorDots();
+            SetInkColor(colorHex, pushRecent: true);
         };
         _colorDots.Add((button, colorHex));
         return button;
@@ -185,9 +211,10 @@ public partial class MainWindow
 
     private void UpdateColorDots()
     {
+        string current = _tool == ToolKind.Highlighter ? _highlighterColor : _color;
         foreach (var (button, color) in _colorDots)
         {
-            bool active = string.Equals(color, _color, StringComparison.OrdinalIgnoreCase);
+            bool active = string.Equals(color, current, StringComparison.OrdinalIgnoreCase);
             button.Background = active
                 ? (Brush)Application.Current.Resources["HoverBrush"]
                 : Brushes.Transparent;
@@ -242,15 +269,17 @@ public partial class MainWindow
         if (sender is not Button { Tag: string tag }) return;
         var tool = Enum.Parse<ToolKind>(tag);
 
-        // Clicking pen/eraser/shapes again opens its Note-style options popover.
-        if (tool == _tool && tool is ToolKind.Pen or ToolKind.Eraser or ToolKind.Shapes)
+        // Clicking pen/highlighter/eraser/shapes again opens its options popover.
+        if (tool == _tool && tool is ToolKind.Pen or ToolKind.Highlighter
+                or ToolKind.Eraser or ToolKind.Shapes)
         {
             var pop = tool switch
             {
-                ToolKind.Pen => PenPop,
+                ToolKind.Pen or ToolKind.Highlighter => PenPop,
                 ToolKind.Eraser => EraserPop,
                 _ => ShapesPop
             };
+            if (pop == PenPop) SyncColorUi();
             bool wasOpen = pop?.Visibility == Visibility.Visible;
             ClosePopovers();
             if (pop != null)
@@ -265,6 +294,11 @@ public partial class MainWindow
     private void SelectTool(ToolKind tool, bool keepPopover = false)
     {
         _tool = tool;
+        // Geometry instruments stay while choosing ink/shapes, and are
+        // dismissed when switching to pointer/eraser/select/laser.
+        if (Canvas != null && tool is ToolKind.Pointer or ToolKind.Eraser
+                or ToolKind.Select or ToolKind.Laser)
+            Canvas.SetGeoTool(GeoToolKind.None);
         if (Canvas != null)
         {
             Canvas.Tool = tool;
@@ -284,6 +318,7 @@ public partial class MainWindow
         SetToolButtonActive(ShapesBtn, tool == ToolKind.Shapes);
         SetToolButtonActive(LaserBtn, tool == ToolKind.Laser);
         if (!keepPopover) ClosePopovers();
+        UpdateColorDots();
     }
 
     internal static void SetToolButtonActive(Button? button, bool active)
@@ -319,6 +354,7 @@ public partial class MainWindow
         if (EraserPop != null) EraserPop.Visibility = Visibility.Collapsed;
         if (ShapesPop != null) ShapesPop.Visibility = Visibility.Collapsed;
         if (RadialCanvas != null) RadialCanvas.Visibility = Visibility.Collapsed;
+        if (PageColourPop != null) PageColourPop.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateShapeButtons()
@@ -340,6 +376,7 @@ public partial class MainWindow
         if (Canvas == null) return;
         Canvas.RulerVisible = !Canvas.RulerVisible;
         SetToolButtonActive(RulerBtn, Canvas.RulerVisible);
+        ClosePopovers();
     }
 
     private void Protractor_Click(object sender, RoutedEventArgs e)
@@ -347,6 +384,7 @@ public partial class MainWindow
         if (Canvas == null) return;
         Canvas.ProtractorVisible = !Canvas.ProtractorVisible;
         SetToolButtonActive(ProtractorBtn, Canvas.ProtractorVisible);
+        ClosePopovers();
     }
 
     private void Laser_Click(object sender, RoutedEventArgs e)
@@ -354,6 +392,182 @@ public partial class MainWindow
         SelectTool(ToolKind.Laser);
         ClosePopovers();
     }
+
+    // ----- Colour wheel + recent colours -----
+
+    private void InitColorWheel()
+    {
+        _recentColors = RecentColorsStore.Load();
+        RebuildRecentColors();
+        if (ColorWheelControl != null)
+            ColorWheelControl.ColorPicked += hex => SetInkColor(hex, pushRecent: false);
+        if (BrightnessSlider != null)
+            BrightnessSlider.ValueChanged += (_, e) =>
+            {
+                if (_syncingColor || ColorWheelControl == null) return;
+                ColorWheelControl.SetBrightness(e.NewValue);
+                SetInkColor(ColorWheelControl.CurrentHex, pushRecent: false);
+            };
+        if (HexBox != null)
+            HexBox.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                string? parsed = ColorMath.ParseHex(HexBox.Text);
+                if (parsed != null) SetInkColor(parsed, pushRecent: true);
+                else SyncColorUi(); // revert invalid text
+                e.Handled = true;
+            };
+        SyncColorUi();
+    }
+
+    /// <summary>Applies a colour to the active ink (pen/shapes share one,
+    /// highlighter has its own) and refreshes wheel/hex/dots.</summary>
+    private void SetInkColor(string hex, bool pushRecent)
+    {
+        string? parsed = ColorMath.ParseHex(hex);
+        if (parsed == null) return;
+        if (_tool == ToolKind.Highlighter)
+        {
+            _highlighterColor = parsed;
+            if (Canvas != null) Canvas.HighlighterColor = parsed;
+        }
+        else
+        {
+            _color = parsed;
+            if (Canvas != null) Canvas.CurrentColor = parsed;
+        }
+        if (pushRecent)
+        {
+            _recentColors = ColorMath.PushRecent(_recentColors, parsed);
+            RecentColorsStore.Save(_recentColors);
+            RebuildRecentColors();
+        }
+        SyncColorUi();
+        UpdateColorDots();
+    }
+
+    private void SyncColorUi()
+    {
+        string current = _tool == ToolKind.Highlighter ? _highlighterColor : _color;
+        _syncingColor = true;
+        try
+        {
+            if (PenPopTitle != null)
+                PenPopTitle.Text = _tool == ToolKind.Highlighter ? "HIGHLIGHTER" : "PEN";
+            if (PenTypePanel != null)
+                PenTypePanel.Visibility = _tool == ToolKind.Highlighter
+                    ? Visibility.Collapsed : Visibility.Visible;
+            ColorWheelControl?.SetColor(current);
+            if (BrightnessSlider != null && ColorWheelControl != null)
+                BrightnessSlider.Value = ColorWheelControl.Brightness;
+            if (HexBox != null && !HexBox.IsKeyboardFocused)
+                HexBox.Text = "#" + current[3..]; // #RRGGBB
+            if (CurrentColorPreview != null)
+            {
+                var (a, r, g, b) = ColorMath.SplitHex(current);
+                CurrentColorPreview.Background =
+                    new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            }
+        }
+        finally { _syncingColor = false; }
+    }
+
+    private void RebuildRecentColors()
+    {
+        if (RecentPanel == null) return;
+        RecentPanel.Children.Clear();
+        foreach (string color in _recentColors)
+        {
+            var (a, r, g, b) = ColorMath.SplitHex(color);
+            var button = new Button
+            {
+                Style = (Style)Resources["ToolButton"],
+                Width = 34,
+                Height = 34,
+                Content = new Ellipse
+                {
+                    Width = 24,
+                    Height = 24,
+                    Fill = new SolidColorBrush(Color.FromArgb(a, r, g, b)),
+                    Stroke = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+                    StrokeThickness = 1
+                },
+                ToolTip = "Recent colour " + color
+            };
+            string captured = color;
+            button.Click += (_, _) => SetInkColor(captured, pushRecent: true);
+            RecentPanel.Children.Add(button);
+        }
+        if (RecentLabel != null)
+            RecentLabel.Visibility = _recentColors.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ----- Geometry box buttons -----
+
+    private void Compass_Click(object sender, RoutedEventArgs e)
+    {
+        if (Canvas == null) return;
+        if (Canvas.ActiveGeoTool != GeoToolKind.Compass)
+            _toolBeforeCompass = _tool is ToolKind.Pen or ToolKind.Highlighter
+                or ToolKind.Shapes ? _tool : ToolKind.Pen;
+        Canvas.ToggleGeoTool(GeoToolKind.Compass);
+        ClosePopovers(); // instrument is out; menu gets out of the way
+    }
+    private void Divider_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas?.ToggleGeoTool(GeoToolKind.Divider);
+        ClosePopovers();
+    }
+    private void DividerLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (Canvas != null) Canvas.SetDividerLocked(!Canvas.DividerLocked);
+    }
+    private void SetSquare45_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas?.ToggleGeoTool(GeoToolKind.SetSquare45);
+        ClosePopovers();
+    }
+    private void SetSquare60_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas?.ToggleGeoTool(GeoToolKind.SetSquare60);
+        ClosePopovers();
+    }
+    private void Drafter_Click(object sender, RoutedEventArgs e)
+    {
+        Canvas?.ToggleGeoTool(GeoToolKind.Drafter);
+        ClosePopovers();
+    }
+
+    private void SyncGeometryButtons()
+    {
+        if (Canvas == null) return;
+        SetToolButtonActive(CompassBtn, Canvas.ActiveGeoTool == GeoToolKind.Compass);
+        SetToolButtonActive(DividerBtn, Canvas.ActiveGeoTool == GeoToolKind.Divider);
+        SetToolButtonActive(DividerLockBtn, Canvas.DividerLocked);
+        SetToolButtonActive(SetSquare45Btn, Canvas.ActiveGeoTool == GeoToolKind.SetSquare45);
+        SetToolButtonActive(SetSquare60Btn, Canvas.ActiveGeoTool == GeoToolKind.SetSquare60);
+        SetToolButtonActive(DrafterBtn, Canvas.ActiveGeoTool == GeoToolKind.Drafter);
+        SetToolButtonActive(RulerBtn, Canvas.RulerVisible);
+        SetToolButtonActive(ProtractorBtn, Canvas.ProtractorVisible);
+    }
+
+    // ----- About -----
+
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        if (AboutVersionText != null)
+            AboutVersionText.Text = $"Version {UpdateService.CurrentVersion}";
+        if (AboutOverlay != null) AboutOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void AboutClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (AboutOverlay != null) AboutOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void AboutGitHub_Click(object sender, RoutedEventArgs e) =>
+        OpenInBrowser("https://github.com/Ahsann4567/AhsAnnotate");
 
     // ----- Air Command-style radial quick menu -----
 
@@ -388,6 +602,7 @@ public partial class MainWindow
             ("IconShapes", "Shapes", () => { SelectTool(ToolKind.Shapes); if (ShapesPop != null) ShapesPop.Visibility = Visibility.Visible; }),
             ("IconUndo", "Undo", () => Undo_Click(this, new RoutedEventArgs())),
             ("IconNext", "Next page", () => GoToPage(_page + 1)),
+            ("IconClock", "Clock on/off", () => ToggleClock()),
         };
 
         for (int i = 0; i < items.Length; i++)
@@ -445,6 +660,7 @@ public partial class MainWindow
     private void Grip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         _toolbarDragging = true;
+        _toolbarDragMoved = false;
         _toolbarDragStart = e.GetPosition(Stage);
         var pos = Toolbar.TransformToAncestor(Stage).Transform(new Point(0, 0));
         _toolbarStartPos = pos;
@@ -459,16 +675,24 @@ public partial class MainWindow
     {
         if (!_toolbarDragging) return;
         var pos = e.GetPosition(Stage);
-        double x = Math.Clamp(_toolbarStartPos.X + pos.X - _toolbarDragStart.X,
-            0, Math.Max(0, Stage.ActualWidth - Toolbar.ActualWidth));
-        double y = Math.Clamp(_toolbarStartPos.Y + pos.Y - _toolbarDragStart.Y,
-            0, Math.Max(0, Stage.ActualHeight - Toolbar.ActualHeight));
+        double dx = pos.X - _toolbarDragStart.X;
+        double dy = pos.Y - _toolbarDragStart.Y;
+        if (!Models.ChromeLogic.IsTap(dx, dy)) _toolbarDragMoved = true;
+        if (!_toolbarDragMoved) return; // still a possible tap: don't shift
+        var (x, y) = Models.ChromeLogic.ClampPosition(
+            _toolbarStartPos.X + dx, _toolbarStartPos.Y + dy,
+            Toolbar.ActualWidth, Toolbar.ActualHeight,
+            Stage.ActualWidth, Stage.ActualHeight);
         Toolbar.Margin = new Thickness(x, y, 0, 0);
     }
 
     private void Grip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        bool wasTap = _toolbarDragging && !_toolbarDragMoved;
         _toolbarDragging = false;
         Grip.ReleaseMouseCapture();
+        // Tap on the six dots hides the toolbar into the corner pill;
+        // dragging moves it as before.
+        if (wasTap) CollapseToolbar();
     }
 }

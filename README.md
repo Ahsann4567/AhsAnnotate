@@ -42,6 +42,9 @@ both sides. AhsAnnotate breaks that limitation:
   No hard cap: the library comfortably holds **500+ files**.
 - **Library panel** (`Ctrl+L`): searchable, virtualized list with an
   "✎ annotated" badge per file; click to switch documents, ✕ to remove.
+  **☑ Select** checks many PDFs (tap, `Ctrl`+click, `Shift` range) and
+  **Remove** takes them all out of the library together — files on disk
+  and their annotations are untouched.
   Only the active document is held in memory — the rest are path-only
   sessions, so 500 files cost almost no RAM. Switching autosaves first.
 - **Export all annotated**: pick an output folder and every annotated file
@@ -71,7 +74,8 @@ both sides. AhsAnnotate breaks that limitation:
 - **Select tool** (`S`): drag a box around annotations, drag inside to move
   them, drag the corner handle to resize, `Delete` removes them — ideal
   with the page Locked, so the background stays fixed while only the ink
-  moves. Undo/redo cover move/resize/delete.
+  moves. A touch **Duplicate** bar appears for the selection
+  (`Ctrl+C`/`Ctrl+V`/`Ctrl+D` too). Undo/redo cover move/resize/delete.
 - **Note-style pen options** (click the pen again): Fountain, Brush, Pencil
   and Marker pen types, thickness slider, 10-colour palette. Stylus pressure
   is supported for fountain/brush/pencil.
@@ -80,10 +84,46 @@ both sides. AhsAnnotate breaks that limitation:
   triangle, and coordinate axes. Drag to draw with live preview;
   `Shift` constrains to square/circle/45°. Shapes are stored in page
   coordinates and exported as vectors.
-- **Ruler overlay** (cm/inch ticks + angle readout): drag to move, ⟳ handle
-  or mouse wheel over it to rotate; pen strokes starting near its edge snap
-  to a straight line along the edge. **Protractor overlay** with degree
-  ticks. Overlays are never exported.
+- **Add page / delete page**: one click on **＋ Page** (top bar, toolbar,
+  `Ctrl+Shift+N`, or thumbnail right-click) inserts a blank page right
+  after the current one — same size, background colour auto-detected from
+  the slide (white, black or custom) — ready to write on. The 🎨 colour
+  swatch beside the trash icon (or the panel **Colour** button) opens a
+  palette + wheel: an added blank page recolours at once, and the picked
+  colour becomes the sticky default for every new page until changed
+  (remembered between runs; original slides are never recoloured).
+  **Any** page can
+  be deleted, including original PDF pages (skip content in class):
+  **Delete page** button, `Ctrl+Delete`, or — smartboard-friendly, no
+  right-click needed — tap a slide in the thumbnail panel and tap the
+  red trash icon on it (the panel header also has **＋ Add** / **Delete**
+  buttons). **☑ Select** in the slide panel checks many slides (tap,
+  `Ctrl`+click, `Shift` range) and one **Delete** removes them together
+  (at least one page always remains). Thumbnail right-click still works
+  too. The source file is never modified;
+  additions/deletions live in the autosave and apply to export, and
+  `Ctrl+Z` restores deleted pages with their ink.
+- **Geometry box** (shapes popover): **compass** (press the
+  centre, drag around, release — the instrument puts itself away and the
+  drawn circle/arc stays **selected**: drag to move, corner to resize,
+  **Duplicate**/`Ctrl+D` to copy it beside; tap elsewhere to deselect and
+  write; a plain click on the centre
+  arms the two-step sweep, `Esc`/right-click cancels), **divider** (measure distance
+  in cm, lock it, click to stamp equal-length marks), **45° and 60°/30°
+  set squares** and a **parallel drafter** (drag to move, ⟳/wheel to
+  rotate with 15° snapping, pen snaps along their edges), plus the
+  **roller scale** (inch/cm) and **protractor**. Instruments are drawn
+  like the real geometry-box tools (red/black compass with pencil,
+  blue/silver divider, yellow protractor, blue/red set squares, silver
+  drafter with red joints, white roller), are overlays only (never
+  exported), and `Esc` dismisses them. Toolbar and popover buttons are
+  sized for smartboard fingers.
+- **Colour wheel** (pen/highlighter popover): pick any colour from the
+  HSV wheel + brightness slider, type a hex code, or reuse recent colours
+  (remembered between runs). Applies to pen, highlighter and shapes.
+- **Smooth pen**: strokes are curve-smoothed with pressure filtering, so
+  writing feels like a Note stylus — no jitter — and exported ink matches
+  the screen exactly.
 - **Laser pointer** (`L`): fading trail for presenting, never saved.
 - **Eraser options**: stroke eraser and clear-all-ink for the page.
 - **Air Command-style radial quick menu**: right-click with a drawing tool.
@@ -96,13 +136,16 @@ both sides. AhsAnnotate breaks that limitation:
   and page. If AhsAnnotate or the PC crashes, next startup offers to restore
   the previous library with annotations. Opening a file whose annotation
   came back shows a suggestion banner: export the annotated PDF now, or Later.
-- **Export annotated PDF**: original pages preserved, strokes and shapes
-  drawn on top as crisp vectors (highlighter transparency included).
+- **Export annotated PDF**: exports exactly the live page sequence —
+  original pages preserved, added blank pages created with their slide
+  colour, deleted pages absent — with strokes and shapes drawn on top as
+  crisp vectors (highlighter transparency included). Batch export
+  respects added/deleted pages too.
   `Ctrl+Shift+E`. **Export page as PNG** for a single annotated page.
 - Keyboard shortcuts: `V` pointer, `P` pen, `H` highlighter, `E` eraser,
   `S` select, `T` shapes, `L` laser, `K` movement lock, `Delete` delete
   selection, `Ctrl+Z` / `Ctrl+Y` undo/redo, `PageUp`/`PageDown` and
-  `←`/`→` pages, `Ctrl+G` go to slide, `Ctrl+L` library, `+`/`−` zoom,
+  `←`/`→` pages, `Ctrl+G` go to slide, `Ctrl+L` library, `Ctrl+Shift+N` add page, `Ctrl+Delete` delete page, `Ctrl+C`/`Ctrl+V`/`Ctrl+D` copy/paste/duplicate selection, `+`/`−` zoom,
   `F11` fullscreen (covers the whole monitor, taskbar included),
   `Esc` exit/close, `Ctrl+O` open, `Ctrl+W` close file (back to start,
   file stays in the library).
@@ -112,6 +155,21 @@ both sides. AhsAnnotate breaks that limitation:
   your default PDF app is untouched).
 - **Close file** (← Close button or `Ctrl+W`): autosaves and returns to
   the start screen without quitting; the file stays in the library.
+- **About** (top bar / start screen): who made AhsAnnotate and why,
+  version, license and credits.
+- **Hideable toolbar**: tap the six dots on the toolbar (or `Ctrl+H`)
+  and it collapses into a small **Tools** pill in the corner — drag the
+  pill anywhere by hand, tap it to bring the full toolbar back. Dragging
+  the six dots still moves the whole toolbar.
+- **Palm erase (board duster)**: rub the smartboard with your whole
+  hand / five fingers and ink erases like a duster, with a soft circle
+  showing the duster area. One finger still pans, the stylus always
+  writes (palm erase never triggers while the stylus is down), and the
+  whole rub is one undo (`Ctrl+Z`).
+- **Real-time clock**: current Windows time, top-right, updating every
+  second. Turn it on/off with the top-bar **Clock** button (or the radial
+  menu) before presenting; the choice is remembered, and when on it also
+  shows in fullscreen. It never blocks the pen and is never exported.
 - Per-monitor DPI awareness: sharp on 1080p, 4K and mixed-DPI setups.
 - Mouse, touch and stylus input.
 

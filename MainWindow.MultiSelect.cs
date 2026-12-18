@@ -1,0 +1,426 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using AhsAnnotate.Models;
+using AhsAnnotate.Services;
+
+namespace AhsAnnotate;
+
+/// <summary>
+/// Smartboard-friendly multi-select (slides + library PDFs), sticky
+/// page colour, and selected-ink copy/duplicate.
+///
+/// Multi-select: a visible ☑ Select toggle puts the panel in check
+/// mode where taps toggle checkmarks (no navigation); Ctrl+click does
+/// the same for mouse users and Shift+click checks a range. One
+/// Delete/Remove action then applies to every checked item.
+///
+/// Page colour: the swatch beside the trash icon (and the panel header
+/// Colour button) opens palette + wheel. Picking a colour recolours an
+/// added blank page immediately and becomes the sticky default for all
+/// subsequent Add Page until changed again (persisted across sessions).
+/// On an original PDF page it only sets that sticky default — original
+/// content is never recoloured.
+/// </summary>
+public partial class MainWindow
+{
+    private readonly HashSet<string> _thumbCheckedIds = new(StringComparer.Ordinal);
+    private bool _thumbSelectMode;
+    private bool _librarySelectMode;
+    private string? _stickyPageColor;
+
+    private int _thumbTapIndex = -1;
+    private Point _thumbTapPos;
+    private int _thumbAnchorIndex = -1;
+    private LibraryEntry? _libraryTapEntry;
+    private Point _libraryTapPos;
+    private LibraryEntry? _libraryAnchorEntry;
+
+    private int _pageColourTarget = -1;
+    /// <summary>Selection came from compass: tapping elsewhere then
+    /// deselects AND returns to pen so writing resumes at once.</summary>
+    private bool _compassSelectionActive;
+    private bool _syncingPageColour;
+
+    private static readonly string[] PagePaletteColors =
+        { "#FFFFFFFF", "#FFF8FAFC", "#FFFEF9C3", "#FFDCFCE7", "#FFDBEAFE",
+          "#FFFCE7F3", "#FFE2E8F0", "#FF334155", "#FF0F172A", "#FF000000",
+          "#FF7F1D1D", "#FF14532D", "#FF1E3A8A", "#FF581C87" };
+
+    private void InitMultiSelect()
+    {
+        if (PageColourPanel != null)
+        {
+            foreach (string color in PagePaletteColors)
+            {
+                var (a, r, g, b) = ColorMath.SplitHex(color);
+                var button = new Button
+                {
+                    Style = (Style)Resources["ToolButton"],
+                    Width = 46,
+                    Height = 46,
+                    Content = new Ellipse
+                    {
+                        Width = 34,
+                        Height = 34,
+                        Fill = new SolidColorBrush(Color.FromArgb(a, r, g, b)),
+                        Stroke = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)),
+                        StrokeThickness = 1.5
+                    },
+                    ToolTip = "Page colour " + color
+                };
+                string captured = color;
+                button.Click += (_, _) => ApplyPageColour(captured);
+                PageColourPanel.Children.Add(button);
+            }
+        }
+        if (PageColourWheel != null)
+            PageColourWheel.ColorPicked += hex =>
+            {
+                if (!_syncingPageColour &&
+                    PageColourPop?.Visibility == Visibility.Visible)
+                    ApplyPageColour(hex);
+            };
+        if (PageBrightnessSlider != null)
+            PageBrightnessSlider.ValueChanged += (_, e) =>
+            {
+                if (_syncingPageColour || PageColourWheel == null ||
+                    PageColourPop?.Visibility != Visibility.Visible) return;
+                PageColourWheel.SetBrightness(e.NewValue);
+                ApplyPageColour(PageColourWheel.CurrentHex);
+            };
+        UpdateThumbHeader();
+        UpdateLibraryHeader();
+        UpdateSelectionBar();
+    }
+
+    // ----- Slides multi-select -----
+
+    private void ThumbSelect_Click(object sender, RoutedEventArgs e)
+    {
+        _thumbSelectMode = !_thumbSelectMode;
+        if (!_thumbSelectMode) ClearThumbChecks();
+        foreach (var thumb in _thumbs) thumb.SelectMode = _thumbSelectMode;
+        UpdateThumbHeader();
+    }
+
+    private void ClearThumbChecks()
+    {
+        _thumbCheckedIds.Clear();
+        foreach (var thumb in _thumbs) thumb.IsChecked = false;
+    }
+
+    private void ThumbsList_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _thumbTapIndex = -1;
+        if (FindAncestor<Button>(e.OriginalSource as DependencyObject) != null)
+            return; // trash / colour buttons handle themselves
+        if (!_thumbSelectMode &&
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0)
+            return;
+        var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (item?.DataContext is not ThumbItem thumb) return;
+        _thumbTapIndex = thumb.Index;
+        _thumbTapPos = e.GetPosition(ThumbsList);
+    }
+
+    private void ThumbsList_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_thumbTapIndex < 0) return;
+        int index = _thumbTapIndex;
+        _thumbTapIndex = -1;
+        // A scroll drag is not a tap: only toggle on a near-still release.
+        if ((e.GetPosition(ThumbsList) - _thumbTapPos).Length > 12) return;
+        if (index < 0 || index >= _pages.Count) return;
+
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (shift && _thumbAnchorIndex >= 0)
+        {
+            int lo = Math.Min(_thumbAnchorIndex, index);
+            int hi = Math.Max(_thumbAnchorIndex, index);
+            for (int i = lo; i <= hi && i < _pages.Count; i++)
+                SetThumbChecked(i, true);
+        }
+        else
+        {
+            SetThumbChecked(index, !_thumbCheckedIds.Contains(_pages[index].Id));
+            _thumbAnchorIndex = index;
+        }
+        UpdateThumbHeader();
+        e.Handled = true;
+    }
+
+    private void SetThumbChecked(int index, bool isChecked)
+    {
+        if (index < 0 || index >= _pages.Count) return;
+        string id = _pages[index].Id;
+        if (isChecked) _thumbCheckedIds.Add(id);
+        else _thumbCheckedIds.Remove(id);
+        if (index < _thumbs.Count) _thumbs[index].IsChecked = isChecked;
+    }
+
+    private void UpdateThumbHeader()
+    {
+        int count = _thumbCheckedIds.Count;
+        if (ThumbSelectedText != null)
+            ThumbSelectedText.Text = count > 0 ? $"{count} selected" : "";
+        if (ThumbDeleteText != null)
+            ThumbDeleteText.Text = count > 0 ? $"Delete ({count})" : "Delete";
+        if (ThumbSelectBtn != null)
+        {
+            ThumbSelectBtn.Content = _thumbSelectMode ? "☑ Selecting…" : "☑ Select";
+            SetToolButtonActive(ThumbSelectBtn, _thumbSelectMode);
+            // LabelButton active state: accent bg needs white text.
+            ThumbSelectBtn.Foreground = Brushes.White;
+            if (!_thumbSelectMode)
+                ThumbSelectBtn.Background =
+                    (Brush)Application.Current.Resources["PanelAltBrush"];
+        }
+        if (ThumbColourSwatch != null)
+            ThumbColourSwatch.Background = new SolidColorBrush(
+                ParseHexColor(_stickyPageColor ?? "#FFFFFFFF"));
+    }
+
+    // ----- Library multi-select -----
+
+    private void LibrarySelect_Click(object sender, RoutedEventArgs e)
+    {
+        _librarySelectMode = !_librarySelectMode;
+        if (!_librarySelectMode)
+            foreach (var entry in _library) entry.IsChecked = false;
+        foreach (var entry in _library) entry.SelectMode = _librarySelectMode;
+        UpdateLibraryHeader();
+    }
+
+    private void LibraryList_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _libraryTapEntry = null;
+        if (FindAncestor<Button>(e.OriginalSource as DependencyObject) != null)
+            return; // ✕ remove button handles itself
+        if (!_librarySelectMode &&
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0)
+            return;
+        var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (item?.DataContext is not LibraryEntry entry) return;
+        _libraryTapEntry = entry;
+        _libraryTapPos = e.GetPosition(LibraryList);
+    }
+
+    private void LibraryList_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        var entry = _libraryTapEntry;
+        _libraryTapEntry = null;
+        if (entry == null) return;
+        if ((e.GetPosition(LibraryList) - _libraryTapPos).Length > 12) return;
+
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (shift && _libraryAnchorEntry != null)
+        {
+            int a = _library.IndexOf(_libraryAnchorEntry);
+            int b = _library.IndexOf(entry);
+            if (a >= 0 && b >= 0)
+                for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++)
+                    _library[i].IsChecked = true;
+        }
+        else
+        {
+            entry.IsChecked = !entry.IsChecked;
+            _libraryAnchorEntry = entry;
+        }
+        UpdateLibraryHeader();
+        e.Handled = true;
+    }
+
+    private void UpdateLibraryHeader()
+    {
+        int count = _library.Count(e => e.IsChecked);
+        if (LibrarySelectedText != null)
+            LibrarySelectedText.Text = count > 0 ? $"{count} selected" : "";
+        if (LibraryRemoveText != null)
+            LibraryRemoveText.Text = count > 0 ? $"Remove ({count})" : "Remove";
+        if (LibraryRemoveBtn != null) LibraryRemoveBtn.IsEnabled = count > 0;
+        if (LibrarySelectBtn != null)
+        {
+            LibrarySelectBtn.Content = _librarySelectMode ? "☑ Selecting…" : "☑ Select";
+            LibrarySelectBtn.Background = _librarySelectMode
+                ? (Brush)Application.Current.Resources["AccentBrush"]
+                : (Brush)Application.Current.Resources["PanelAltBrush"];
+            LibrarySelectBtn.Foreground = Brushes.White;
+        }
+    }
+
+    private async void LibraryRemoveSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var entries = _library.Where(x => x.IsChecked).ToList();
+        await RemoveLibraryEntriesAsync(entries);
+        UpdateLibraryHeader();
+    }
+
+    // ----- Page colour (sticky) -----
+
+    private void ThumbColour_Click(object sender, RoutedEventArgs e)
+    {
+        int selected = ThumbsList?.SelectedIndex ?? -1;
+        OpenPageColour(selected >= 0 ? selected : _page);
+    }
+
+    private void OpenPageColour(int index)
+    {
+        if (_doc == null || index < 0 || index >= _pages.Count) return;
+        _pageColourTarget = index;
+        var entry = _pages[index];
+        if (PageColourHint != null)
+            PageColourHint.Text = entry.IsBlank
+                ? "This added page recolours at once. New pages will also " +
+                  "use this colour until you change it."
+                : "Original slide stays as it is. New pages will use this " +
+                  "colour until you change it.";
+        string current = entry.IsBlank
+            ? entry.FillColor ?? "#FFFFFFFF"
+            : _stickyPageColor ?? "#FFFFFFFF";
+        _syncingPageColour = true;
+        try
+        {
+            PageColourWheel?.SetColor(current);
+            if (PageBrightnessSlider != null && PageColourWheel != null)
+                PageBrightnessSlider.Value = PageColourWheel.Brightness;
+        }
+        finally { _syncingPageColour = false; }
+        if (PageColourPop != null) PageColourPop.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyPageColour(string hex)
+    {
+        string? parsed = ColorMath.ParseHex(hex);
+        if (parsed == null || _doc == null) return;
+        // Sticky default for every subsequent Add Page, across sessions.
+        _stickyPageColor = parsed;
+        PageColorStore.Save(parsed);
+
+        if (_pageColourTarget >= 0 && _pageColourTarget < _pages.Count)
+        {
+            var entry = _pages[_pageColourTarget];
+            if (entry.IsBlank && entry.FillColor != parsed)
+            {
+                entry.FillColor = parsed;
+                if (_pageColourTarget < _thumbs.Count)
+                {
+                    var brush = new SolidColorBrush(ParseHexColor(parsed));
+                    _thumbs[_pageColourTarget].ThumbBackground = brush;
+                    _thumbs[_pageColourTarget].SwatchBrush = brush;
+                    _thumbs[_pageColourTarget].Thumbnail = null;
+                }
+                _thumbsLoaded = false;
+                if (ThumbsPanel.Visibility == Visibility.Visible)
+                    _ = LoadThumbnailsAsync();
+                if (_pageColourTarget == _page)
+                {
+                    ClearRenderCache();
+                    _ = RenderCurrentPageAsync();
+                }
+                ScheduleAutosave();
+            }
+        }
+        // Refresh every swatch so the sticky colour is visible at a glance.
+        var stickyBrush = new SolidColorBrush(ParseHexColor(parsed));
+        for (int i = 0; i < _thumbs.Count && i < _pages.Count; i++)
+            if (!_pages[i].IsBlank) _thumbs[i].SwatchBrush = stickyBrush;
+        UpdateThumbHeader();
+    }
+
+    private void PageColourDone_Click(object sender, RoutedEventArgs e)
+    {
+        if (PageColourPop != null) PageColourPop.Visibility = Visibility.Collapsed;
+    }
+
+    // ----- Selected ink: copy / paste / duplicate -----
+
+    private readonly List<Stroke> _clipboard = new();
+    private int _pasteCount;
+
+    private void UpdateSelectionBar()
+    {
+        if (SelectionBar == null) return;
+        int count = Canvas?.SelectedStrokes.Count ?? 0;
+        // Always sync visibility first: the compass auto-return-to-pen
+        // below must never leave a stale bar on screen (Done / Delete /
+        // tap-elsewhere after duplicating a compass shape).
+        SelectionBar.Visibility = count > 0 && _doc != null
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (SelectionText != null)
+            SelectionText.Text = count == 1 ? "1 selected" : $"{count} selected";
+        if (count == 0 && _compassSelectionActive && _tool == ToolKind.Select)
+        {
+            _compassSelectionActive = false;
+            SelectTool(ToolKind.Pen); // writing resumes
+            return;
+        }
+        if (count == 0) _compassSelectionActive = false;
+    }
+
+    private void CopySelection()
+    {
+        if (Canvas == null || !Canvas.HasSelection) return;
+        _clipboard.Clear();
+        _clipboard.AddRange(Canvas.SelectedStrokes.Select(s => s.Clone()));
+        _pasteCount = 0;
+    }
+
+    private void PasteSelection()
+    {
+        if (_clipboard.Count == 0 || CurrentEntry == null) return;
+        _pasteCount++;
+        AddCopies(_clipboard, 18.0 * _pasteCount);
+    }
+
+    private void DuplicateSelection()
+    {
+        if (Canvas == null || !Canvas.HasSelection) return;
+        AddCopies(Canvas.SelectedStrokes.ToList(), 18.0);
+    }
+
+    /// <summary>Adds offset copies on the current page (undoable),
+    /// selects the copies so they can be moved/duplicated again.</summary>
+    private void AddCopies(IReadOnlyList<Stroke> sources, double offset)
+    {
+        if (CurrentEntry == null || sources.Count == 0) return;
+        var copies = sources.Select(s =>
+        {
+            var copy = s.Clone(offset, offset);
+            copy.Page = _page;
+            copy.PageId = CurrentEntry.Id;
+            return copy;
+        }).ToList();
+        _strokes.AddRange(copies);
+        PushUndo(new UndoEntry(copies, new()));
+        RefreshCanvasStrokes();
+        Canvas.SetSelection(copies);
+        ScheduleAutosave();
+    }
+
+    private void DuplicateSelection_Click(object sender, RoutedEventArgs e) =>
+        DuplicateSelection();
+
+    private void DeleteSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (Canvas == null || !Canvas.HasSelection) return;
+        var removed = Canvas.SelectedStrokes.ToList();
+        foreach (var s in removed) _strokes.Remove(s);
+        Canvas.ClearSelection();
+        PushUndo(new UndoEntry(new(), removed));
+        RefreshCanvasStrokes();
+        ScheduleAutosave();
+    }
+
+    private void DoneSelection_Click(object sender, RoutedEventArgs e)
+    {
+        // Dismiss bar + handles at once, then back to pen writing.
+        _compassSelectionActive = false;
+        if (SelectionBar != null) SelectionBar.Visibility = Visibility.Collapsed;
+        Canvas?.ClearSelection();
+        SelectTool(ToolKind.Pen); // back to writing
+        UpdateSelectionBar();
+    }
+}
