@@ -172,14 +172,31 @@ public static class DocumentService
 
     public static BitmapSource ToBitmapSource(SKBitmap bitmap)
     {
-        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 92);
-        using var ms = new MemoryStream(data.ToArray());
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = ms;
-        image.EndInit();
-        image.Freeze();
-        return image;
+        // Direct pixel copy. The old PNG encode+decode round-trip cost
+        // more than the PDFium render itself on large pages and was the
+        // main reason opening a file felt slow.
+        SKBitmap source = bitmap;
+        bool disposeSource = false;
+        if (bitmap.ColorType != SKColorType.Bgra8888)
+        {
+            source = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height,
+                SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(source);
+            canvas.DrawBitmap(bitmap, 0, 0);
+            disposeSource = true;
+        }
+        try
+        {
+            var image = new WriteableBitmap(source.Width, source.Height,
+                96, 96, System.Windows.Media.PixelFormats.Bgra32, null);
+            image.WritePixels(new Int32Rect(0, 0, source.Width, source.Height),
+                source.Bytes, source.RowBytes, 0);
+            image.Freeze();
+            return image;
+        }
+        finally
+        {
+            if (disposeSource) source.Dispose();
+        }
     }
 }

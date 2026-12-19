@@ -489,6 +489,10 @@ public partial class MainWindow : Window
     /// the next slide change is an instant cache swap.</summary>
     private async Task PrefetchNeighborsAsync(OpenDocument doc, int dpi)
     {
+        // Let the just-opened page paint and the UI settle before
+        // neighbour renders compete for PDFium/CPU.
+        try { await Task.Delay(350); } catch { }
+        if (!ReferenceEquals(doc, _doc)) return;
         _prefetchCts?.Cancel();
         _prefetchCts = new CancellationTokenSource();
         var token = _prefetchCts.Token;

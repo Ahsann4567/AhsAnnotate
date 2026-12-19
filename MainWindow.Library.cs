@@ -354,12 +354,14 @@ public partial class MainWindow
         SetBusy(true, "Opening " + entry.Name + "...");
         try
         {
-            var doc = await Task.Run(() =>
+            var (doc, loaded) = await Task.Run(() =>
             {
                 string ext = Path.GetExtension(entry.Path).ToLowerInvariant();
-                return ext == ".pdf"
+                var opened = ext == ".pdf"
                     ? DocumentService.OpenPdf(entry.Path, File.ReadAllBytes(entry.Path), entry.Name)
                     : DocumentService.OpenImage(entry.Path);
+                // Autosave parse also off the UI thread.
+                return (opened, AnnotationStore.LoadDocument(entry.Path, opened.OriginalSizes));
             });
 
             bool firstVisit = !entry.Visited;
@@ -367,7 +369,6 @@ public partial class MainWindow
             _activeEntry = entry;
             ClearRenderCache(); // cache belongs to the outgoing document
             _doc = doc; // previous document's bytes are released here
-            var loaded = AnnotationStore.LoadDocument(entry.Path, doc.OriginalSizes);
             _pages = loaded.Pages;
             _strokes = loaded.Strokes;
             _page = Math.Clamp(entry.Page, 0, Math.Max(0, _pages.Count - 1));
