@@ -158,7 +158,6 @@ public partial class MainWindow : Window
         PageBrightnessSlider ??= FindName("PageBrightnessSlider") as Slider;
         PageColourHint ??= FindName("PageColourHint") as TextBlock;
         SelectionBar ??= FindName("SelectionBar") as Border;
-        SelectionText ??= FindName("SelectionText") as TextBlock;
         ToolbarPill ??= FindName("ToolbarPill") as Border;
         ClockText ??= FindName("ClockText") as OutlinedText;
         ClockBtn ??= FindName("ClockBtn") as Button;
@@ -206,6 +205,7 @@ public partial class MainWindow : Window
                 UpdateSegButtons();
             }
             ScheduleRender();
+            PositionSelectionActions();
         };
         Canvas.StrokeCompleted += stroke =>
         {

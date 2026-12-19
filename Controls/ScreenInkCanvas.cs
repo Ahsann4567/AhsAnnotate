@@ -91,7 +91,9 @@ public sealed class ScreenInkCanvas : FrameworkElement
         var smoothed = InkSmoothing.Smooth(pts);
         var outline = InkGeometry.RibbonOutline(smoothed, stroke.Width / 0.8);
         if (outline.Count < 3) return;
-        var geometry = new StreamGeometry();
+        // Nonzero fill: EvenOdd holes at self-overlap showed dark
+        // blotches where ink crossed itself.
+        var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
         using (var ctx = geometry.Open())
         {
             ctx.BeginFigure(new Point(outline[0].X, outline[0].Y), true, true);

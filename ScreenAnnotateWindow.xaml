@@ -7,7 +7,7 @@
         AllowsTransparency="True" Background="#01000000"
         Topmost="True" ShowInTaskbar="False">
     <Grid>
-        <controls:ScreenInkCanvas x:Name="Ink"/>
+        <controls:ScreenInkCanvas x:Name="Ink" Cursor="None"/>
 
         <!-- Transient status (screenshot saved etc.) -->
         <Border x:Name="StatusPill" Visibility="Collapsed"

@@ -283,7 +283,10 @@ public static class ExportService
             // edges wherever width changed — the jagged look.
             var outline = InkGeometry.RibbonOutline(inkPoints, stroke.Width);
             if (outline.Count < 3) return;
-            var geometry = new StreamGeometry();
+            // Nonzero (winding) fill: default EvenOdd punched HOLES
+            // where the ribbon crossed itself, showing the dark slide
+            // through as black blotches in the overlap.
+            var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
             using (var ctx = geometry.Open())
             {
                 ctx.BeginFigure(new Point(outline[0].X * scale, outline[0].Y * scale), true, true);

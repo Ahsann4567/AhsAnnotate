@@ -350,8 +350,8 @@ public partial class MainWindow
         // tap-elsewhere after duplicating a compass shape).
         SelectionBar.Visibility = count > 0 && _doc != null
             ? Visibility.Visible : Visibility.Collapsed;
-        if (SelectionText != null)
-            SelectionText.Text = count == 1 ? "1 selected" : $"{count} selected";
+        if (SelectionBar.Visibility == Visibility.Visible)
+            PositionSelectionActions();
         if (count == 0 && _compassSelectionActive && _tool == ToolKind.Select)
         {
             _compassSelectionActive = false;
@@ -359,6 +359,21 @@ public partial class MainWindow
             return;
         }
         if (count == 0) _compassSelectionActive = false;
+    }
+
+    /// <summary>Icons follow the selected shape's right corner
+    /// (flips left at the stage edge). Margin is in unscaled units,
+    /// so divide the stage-DIP target by the responsive scale.</summary>
+    internal void PositionSelectionActions()
+    {
+        if (SelectionBar == null || Canvas == null || Stage == null) return;
+        if (Canvas.SelectionScreenBounds() is not { } b) return;
+        double scale = _uiScale > 0 ? _uiScale : 1;
+        double w = 54 * scale, h = 142 * scale;
+        var (x, y) = ChromeLogic.SelectionActionsPosition(
+            b.Left, b.Top, b.Right, w, h,
+            Stage.ActualWidth, Stage.ActualHeight);
+        SelectionBar.Margin = new Thickness(x / scale, y / scale, 0, 0);
     }
 
     private void CopySelection()

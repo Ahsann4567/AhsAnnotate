@@ -64,6 +64,20 @@ public static class InkSmoothing
         return result;
     }
 
+    /// <summary>Live input filter: blends each raw sample toward the
+    /// previous kept point, stronger for small jittery moves, weaker
+    /// (near-raw) for fast deliberate moves, so live ink is smooth
+    /// with no perceptible lag. Pure and unit-testable.</summary>
+    public static InkPoint FilterPoint(InkPoint last, InkPoint raw)
+    {
+        double dx = raw.X - last.X, dy = raw.Y - last.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        // alpha: 0.45 for tiny jitter, rising to 0.92 for fast strokes.
+        double alpha = Math.Clamp(0.45 + dist * 0.06, 0.45, 0.92);
+        return new InkPoint(last.X + dx * alpha, last.Y + dy * alpha,
+                            last.P + (raw.P - last.P) * 0.6);
+    }
+
     private static InkPoint Midpoint(InkPoint a, InkPoint b) =>
         new((a.X + b.X) / 2, (a.Y + b.Y) / 2, (a.P + b.P) / 2);
 

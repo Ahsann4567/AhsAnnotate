@@ -324,7 +324,7 @@ public partial class MainWindow
             {
                 ToolKind.Pointer => Cursors.Hand,
                 ToolKind.Select => Cursors.Arrow,
-                _ => Cursors.Pen  // never Cross: no plus-sign marker while writing
+                _ => Cursors.None  // nothing while writing: only the ink
             };
             if (tool != ToolKind.Select) Canvas.ClearSelection();
         }

@@ -46,7 +46,7 @@ public sealed partial class PageCanvas
 
     private enum GeoDrag
     {
-        None, CompassCentre, CompassSweep, DividerPlace, DividerMoveA, DividerMoveB,
+        None, CompassCentre, CompassSweep, CompassMoveCentre, DividerPlace, DividerMoveA, DividerMoveB,
         OverlayMove, OverlayRotate
     }
 
@@ -250,13 +250,22 @@ public sealed partial class PageCanvas
             {
                 var page = ScreenToPage(pos);
                 if (_compassArmed && _compassCentre is { } armedCentre &&
-                    (pos - PageToScreen(armedCentre.X, armedCentre.Y)).Length > 20)
+                    (pos - PageToScreen(armedCentre.X, armedCentre.Y)).Length <= 40)
+                {
+                    // Handy: grab the centre hub (big touch target) and
+                    // nudge it; release keeps the compass armed.
+                    _geoDrag = GeoDrag.CompassMoveCentre;
+                    _geoGrabOffset = new Point(page.X - armedCentre.X,
+                                               page.Y - armedCentre.Y);
+                }
+                else if (_compassArmed && _compassCentre is { } sweepCentre &&
+                    (pos - PageToScreen(sweepCentre.X, sweepCentre.Y)).Length > 20)
                 {
                     // Two-step flow: centre was clicked earlier, this
                     // press-drag sweeps the arc; release finishes.
                     _compassRadiusPt = Math.Max(CompassGesture.MinRadiusPt,
-                        GeometryMath.Distance(armedCentre.X, armedCentre.Y, page.X, page.Y));
-                    _sweepStartAngle = Math.Atan2(page.Y - armedCentre.Y, page.X - armedCentre.X);
+                        GeometryMath.Distance(sweepCentre.X, sweepCentre.Y, page.X, page.Y));
+                    _sweepStartAngle = Math.Atan2(page.Y - sweepCentre.Y, page.X - sweepCentre.X);
                     _sweepPrevAngle = _sweepStartAngle;
                     _sweepAccumulated = 0;
                     _geoDrag = GeoDrag.CompassSweep;
@@ -344,16 +353,15 @@ public sealed partial class PageCanvas
     {
         _geoCursorScreen = pos;
         if (_geoDrag == GeoDrag.None)
-        {
-            // Hover preview for compass/divider placement.
-            if (ActiveGeoTool is GeoToolKind.Compass or GeoToolKind.Divider)
-                InvalidateVisual();
-            return false;
-        }
+            return false; // no hover guideline before dragging
         if (!leftPressed) return false;
         var page = ScreenToPage(pos);
         switch (_geoDrag)
         {
+            case GeoDrag.CompassMoveCentre:
+                _compassCentre = new Point(page.X - _geoGrabOffset.X,
+                                           page.Y - _geoGrabOffset.Y);
+                break;
             case GeoDrag.CompassCentre:
                 // Centre stays where it was pressed; the cursor sets
                 // radius and sweep (radius locks once sweeping).
@@ -437,6 +445,12 @@ public sealed partial class PageCanvas
         _geoDrag = GeoDrag.None;
         var page = ScreenToPage(pos);
 
+        if (drag == GeoDrag.CompassMoveCentre)
+        {
+            _compassArmed = true; // still armed, centre just nudged
+            InvalidateVisual();
+            return true;
+        }
         if (drag is GeoDrag.CompassSweep or GeoDrag.CompassCentre &&
             _compassCentre is { } centre)
         {
@@ -464,7 +478,7 @@ public sealed partial class PageCanvas
                     PressureSensitive = false,
                     Points = GeometryMath.CompassArcPoints(
                         centre.X, centre.Y, _compassRadiusPt,
-                        _sweepStartAngle, _sweepAccumulated)
+                        _sweepStartAngle, CompassGesture.SnapSweep(_sweepAccumulated))
                 };
                 StrokeCompleted?.Invoke(stroke);
                 // Shape stays selected (handles + Duplicate bar):
@@ -737,11 +751,7 @@ public sealed partial class PageCanvas
     private void DrawCompass(DrawingContext dc)
     {
         if (_compassCentre is not { } centrePage)
-        {
-            DrawReadout(dc, "Compass: press centre, drag around, release · Esc cancels",
-                _geoCursorScreen + new Vector(0, -30));
-            return;
-        }
+            return; // nothing shown before the press: no guideline
         var centre = PageToScreen(centrePage.X, centrePage.Y);
         var cursorPage = ScreenToPage(_geoCursorScreen);
         bool dragging = _geoDrag is GeoDrag.CompassCentre or GeoDrag.CompassSweep;
@@ -761,8 +771,8 @@ public sealed partial class PageCanvas
         var pencil = PageToScreen(pencilPage.X, pencilPage.Y);
         if (radiusPt < CompassGesture.MinRadiusPt) pencil = centre + new Vector(46, 30);
 
-        // Preview arc / circle in ink colour.
-        if (radiusPt >= CompassGesture.MinRadiusPt)
+        // Live arc only while actually dragging (no guideline before).
+        if (dragging && radiusPt >= CompassGesture.MinRadiusPt)
         {
             var (a, r, g, b) = ColorMath.SplitHex(CurrentColor);
             var previewPen = new Pen(new SolidColorBrush(Color.FromArgb(205, r, g, b)),
@@ -770,11 +780,9 @@ public sealed partial class PageCanvas
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
-                DashStyle = dragging ? null : DashStyles.Dash
+                DashStyle = null
             };
-            double sweep = dragging
-                ? (Math.Abs(_sweepAccumulated) < 0.17 ? 2 * Math.PI : _sweepAccumulated)
-                : 2 * Math.PI;
+            double sweep = CompassGesture.SnapSweep(_sweepAccumulated);
             var points = GeometryMath.CompassArcPoints(
                 centrePage.X, centrePage.Y, radiusPt,
                 dragging ? _sweepStartAngle : pencilAngle, sweep);
@@ -826,33 +834,25 @@ public sealed partial class PageCanvas
 
         // Centre hub ring so the exact centre stays visible.
         dc.DrawEllipse(FrozenBrush(Color.FromArgb(235, 255, 255, 255)),
-            FrozenPen(Color.FromRgb(220, 38, 38), 2.2), centre, 6.5, 6.5);
+            FrozenPen(Color.FromRgb(220, 38, 38), 2.4), centre, 10, 10);
         dc.DrawEllipse(FrozenBrush(Color.FromRgb(220, 38, 38)), null, centre, 2.2, 2.2);
 
-        string label = _compassArmed && !dragging
-            ? $"r = {GeometryMath.PtToCm(radiusPt):0.0} cm · drag around, release to draw"
-            : $"r = {GeometryMath.PtToCm(radiusPt):0.0} cm · release to finish";
-        DrawReadout(dc, label, centre + new Vector(0, -34));
+        // Small radius readout only while dragging.
+        if (dragging && radiusPt >= CompassGesture.MinRadiusPt)
+            DrawReadout(dc, $"r = {GeometryMath.PtToCm(radiusPt):0.0} cm",
+                centre + new Vector(0, -34));
     }
 
     private void DrawDivider(DrawingContext dc)
     {
         if (_dividerA is not { } aPage)
-        {
-            DrawReadout(dc, "Divider: click first point · Esc done",
-                _geoCursorScreen + new Vector(0, -30));
-            return;
-        }
+            return; // no guideline before the first press
         var a = PageToScreen(aPage.X, aPage.Y);
         var bPage = _dividerB ?? ScreenToPage(_geoCursorScreen);
         if (_dividerB == null && DividerLocked && _dividerLockedPt > 0)
             bPage = PointAtDistance(aPage, bPage, _dividerLockedPt);
         var b = PageToScreen(bPage.X, bPage.Y);
         double distPt = GeometryMath.Distance(aPage.X, aPage.Y, bPage.X, bPage.Y);
-
-        // Measured span line.
-        dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(180, 56, 189, 248)), 1.6)
-            { DashStyle = DashStyles.Dash }, a, b);
 
         double span = (b - a).Length;
         var hinge = new Point((a.X + b.X) / 2,
@@ -886,10 +886,10 @@ public sealed partial class PageCanvas
         DrawScrew(dc, hinge, 11.5,
             Color.FromRgb(147, 197, 253), Color.FromRgb(29, 78, 216));
 
-        string label = DividerLocked
-            ? $"{GeometryMath.PtToCm(distPt):0.0} cm · locked — click to mark · Esc done"
-            : $"{GeometryMath.PtToCm(distPt):0.0} cm · Esc done";
-        DrawReadout(dc, label, hinge + new Vector(0, -52));
+        DrawReadout(dc, DividerLocked
+            ? $"{GeometryMath.PtToCm(distPt):0.0} cm · locked"
+            : $"{GeometryMath.PtToCm(distPt):0.0} cm",
+            hinge + new Vector(0, -52));
     }
 
     private void DrawSetSquare(DrawingContext dc)

@@ -56,9 +56,12 @@ public static class PenTypeInfo
 {
     public static (double WidthFactor, double Opacity, bool PressureSensitive) Of(PenType type) => type switch
     {
-        PenType.Brush => (1.9, 0.85, true),
-        PenType.Pencil => (0.65, 0.70, true),
-        PenType.Marker => (2.6, 0.50, false),
+        // All pen ink fully opaque: semi-transparent ink darkened
+        // wherever a stroke crossed itself. Only the highlighter
+        // (separate tool) is translucent.
+        PenType.Brush => (1.9, 1.0, true),
+        PenType.Pencil => (0.65, 1.0, true),
+        PenType.Marker => (2.6, 1.0, false),
         _ => (1.0, 1.0, true) // Fountain
     };
 }

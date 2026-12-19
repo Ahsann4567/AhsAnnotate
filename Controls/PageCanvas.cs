@@ -184,8 +184,29 @@ public sealed partial class PageCanvas : FrameworkElement
 
     private DateTime _lastWheelPageChange = DateTime.MinValue;
 
+    // Cached layers: page + committed ink in _baseVisual (rebuilt only
+    // when ink/page/view changes), live stroke in _liveVisual (the
+    // only thing redrawn per pen point), selection/overlays in
+    // _overlayVisual. Writing no longer repaints the whole page and
+    // every old stroke for each sample: ink feels fast on the board.
+    private readonly DrawingVisual _baseVisual = new();
+    private readonly DrawingVisual _liveVisual = new();
+    private readonly DrawingVisual _overlayVisual = new();
+    private bool _baseDirty = true;
+    private void MarkInkDirty() => _baseDirty = true;
+    protected override int VisualChildrenCount => 3;
+    protected override Visual GetVisualChild(int index) => index switch
+    {
+        0 => _baseVisual,
+        1 => _liveVisual,
+        _ => _overlayVisual
+    };
+
     public PageCanvas()
     {
+        AddVisualChild(_baseVisual);
+        AddVisualChild(_liveVisual);
+        AddVisualChild(_overlayVisual);
         ClipToBounds = true;
         Focusable = false;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
@@ -227,6 +248,7 @@ public sealed partial class PageCanvas : FrameworkElement
         _liveStroke = null;
         _selected.Clear(); SelectionChanged?.Invoke(); // always sync selection UI
         PageSwapPending = false;
+        MarkInkDirty();
         PageImageChanged?.Invoke(this, EventArgs.Empty);
         // Keep the user's position, clamped only if the new page would
         // otherwise reveal blank space beyond its edges.
@@ -240,6 +262,7 @@ public sealed partial class PageCanvas : FrameworkElement
     {
         PageImage = image;
         PageSwapPending = false;
+        MarkInkDirty();
         PageImageChanged?.Invoke(this, EventArgs.Empty);
         InvalidateVisual();
     }
@@ -259,6 +282,7 @@ public sealed partial class PageCanvas : FrameworkElement
         base.OnRenderSizeChanged(sizeInfo);
         // Window/fullscreen resize never refits or rescales the page; it
         // only clamps the offset so the resized viewport shows no blank.
+        MarkInkDirty();
         var clamped = ClampedOffset(ViewOffset);
         if (clamped != ViewOffset)
         {
@@ -270,12 +294,13 @@ public sealed partial class PageCanvas : FrameworkElement
     public void SetStrokes(IReadOnlyList<Stroke> strokes)
     {
         Strokes = strokes;
+        MarkInkDirty();
         if (_selected.RemoveAll(s => !strokes.Contains(s)) > 0)
             SelectionChanged?.Invoke();
         InvalidateVisual();
     }
 
-    public void RefreshInk() => InvalidateVisual();
+    public void RefreshInk() { MarkInkDirty(); InvalidateVisual(); }
 
     // ----- View transform (user-controlled only) -----
 
@@ -382,6 +407,7 @@ public sealed partial class PageCanvas : FrameworkElement
 
     private void NotifyViewChanged()
     {
+        MarkInkDirty();
         InvalidateVisual();
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -390,9 +416,21 @@ public sealed partial class PageCanvas : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        // Layers do the painting; OnRender only refreshes what's stale.
+        if (_baseDirty) DrawBaseLayer();
+        DrawLiveLayer();
+        using var odc = _overlayVisual.RenderOpen();
+        DrawSelection(odc);
+        DrawOverlays(odc);
+    }
+
+    private void DrawBaseLayer()
+    {
+        _baseDirty = false;
+        using var dc = _baseVisual.RenderOpen();
         // Transparent hit-test surface over the whole stage.
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
-        if (PageSizePt.Width <= 0) { DrawOverlays(dc); return; }
+        if (PageSizePt.Width <= 0) return;
 
         var pageRect = new Rect(ViewOffset.X, ViewOffset.Y,
                                 PageSizePt.Width * ViewScale, PageSizePt.Height * ViewScale);
@@ -405,8 +443,6 @@ public sealed partial class PageCanvas : FrameworkElement
         }
         else
         {
-            // No bitmap yet (first open / failed render): dark placeholder
-            // matching the stage theme — never a white screen.
             dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(11, 18, 32)),
                 new Pen(new SolidColorBrush(Color.FromRgb(30, 41, 59)), 1), pageRect);
         }
@@ -415,13 +451,33 @@ public sealed partial class PageCanvas : FrameworkElement
         dc.PushTransform(new ScaleTransform(ViewScale, ViewScale));
         foreach (var stroke in Strokes)
             ExportService.DrawStrokeWpf(dc, stroke, 1.0);
-        if (_liveStroke != null)
-            ExportService.DrawStrokeWpf(dc, _liveStroke, 1.0);
         dc.Pop();
         dc.Pop();
+    }
 
-        DrawSelection(dc);
-        DrawOverlays(dc);
+    /// <summary>Live stroke only: called per pen point instead of a
+    /// full repaint, so writing stays fast however much ink is down.</summary>
+    private void DrawLiveLayer()
+    {
+        using var dc = _liveVisual.RenderOpen();
+        if (_liveStroke == null || PageSizePt.Width <= 0) return;
+        dc.PushTransform(new TranslateTransform(ViewOffset.X, ViewOffset.Y));
+        dc.PushTransform(new ScaleTransform(ViewScale, ViewScale));
+        ExportService.DrawStrokeWpf(dc, _liveStroke, 1.0);
+        dc.Pop();
+        dc.Pop();
+    }
+
+    /// <summary>Selection bounds in stage DIP (for the floating
+    /// Duplicate/Delete/Done icons at the shape's right corner).</summary>
+    public Rect? SelectionScreenBounds()
+    {
+        if (SelectionBoundsPage() is not { } b) return null;
+        var p0 = PageToScreen(b.MinX, b.MinY);
+        var p1 = PageToScreen(b.MaxX, b.MaxY);
+        return new Rect(p0.X - 6, p0.Y - 6,
+                        Math.Max(4, p1.X - p0.X + 12),
+                        Math.Max(4, p1.Y - p0.Y + 12));
     }
 
     private (double MinX, double MinY, double MaxX, double MaxY)? SelectionBoundsPage()
@@ -854,7 +910,7 @@ public sealed partial class PageCanvas : FrameworkElement
                     bool snapped = Tool == ToolKind.Pen && TryBeginEdgeSnap(pos);
                     _liveStroke = NewStroke(snapped ? SnapToEdge(pos) : pos, PressureOf(e));
                     _drag = DragMode.Draw;
-                    InvalidateVisual();
+                    DrawLiveLayer();
                     break;
                 case ToolKind.Shapes:
                 {
@@ -869,7 +925,7 @@ public sealed partial class PageCanvas : FrameworkElement
                         Points = { new InkPoint(p.X, p.Y), new InkPoint(p.X, p.Y) }
                     };
                     _drag = DragMode.Shape;
-                    InvalidateVisual();
+                    DrawLiveLayer();
                     break;
                 }
                 case ToolKind.Eraser:
@@ -982,6 +1038,8 @@ public sealed partial class PageCanvas : FrameworkElement
                 double dx = page.X - _lastPagePos.X, dy = page.Y - _lastPagePos.Y;
                 _lastPagePos = page;
                 foreach (var s in _selected) ShapeGeometry.Translate(s, dx, dy);
+                MarkInkDirty();
+                SelectionChanged?.Invoke(); // action icons follow the shape
                 InvalidateVisual();
                 return;
             }
@@ -996,6 +1054,8 @@ public sealed partial class PageCanvas : FrameworkElement
                     ShapeGeometry.ScaleAbout(item.Stroke, _scaleAnchor.X, _scaleAnchor.Y, factor);
                     item.Stroke.Width = Math.Max(0.25, item.WidthBefore * factor);
                 }
+                MarkInkDirty();
+                SelectionChanged?.Invoke();
                 InvalidateVisual();
                 return;
             }
@@ -1007,7 +1067,7 @@ public sealed partial class PageCanvas : FrameworkElement
                     if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
                         end = ShapeGeometry.Constrain(_liveStroke.Kind, _liveStroke.Points[0], end);
                     _liveStroke.Points[1] = end;
-                    InvalidateVisual();
+                    DrawLiveLayer();
                 }
                 return;
             case DragMode.Draw:
@@ -1027,8 +1087,9 @@ public sealed partial class PageCanvas : FrameworkElement
                                 var l = _liveStroke.Points[^1];
                                 if (Math.Abs(pp.X - l.X) + Math.Abs(pp.Y - l.Y) > 0.15)
                                 {
-                                    _liveStroke.Points.Add(new InkPoint(pp.X, pp.Y,
-                                        Math.Clamp(sp.PressureFactor, 0.05, 1.0)));
+                                    _liveStroke.Points.Add(InkSmoothing.FilterPoint(l,
+                                        new InkPoint(pp.X, pp.Y,
+                                            Math.Clamp(sp.PressureFactor, 0.05, 1.0))));
                                     added = true;
                                 }
                             }
@@ -1042,11 +1103,14 @@ public sealed partial class PageCanvas : FrameworkElement
                         var last = _liveStroke.Points[^1];
                         if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.15)
                         {
-                            _liveStroke.Points.Add(new InkPoint(p.X, p.Y, PressureOf(e)));
+                            _liveStroke.Points.Add(_snapSegment != null
+                                ? new InkPoint(p.X, p.Y, PressureOf(e))
+                                : InkSmoothing.FilterPoint(last,
+                                    new InkPoint(p.X, p.Y, PressureOf(e))));
                             added = true;
                         }
                     }
-                    if (added) InvalidateVisual();
+                    if (added) DrawLiveLayer();
                 }
                 return;
             case DragMode.Erase:
@@ -1429,6 +1493,7 @@ public sealed partial class PageCanvas : FrameworkElement
         if (hits.Count == 0) return;
         _palmErased.AddRange(hits);
         Strokes = Strokes.Except(hits).ToList(); // hide immediately
+        MarkInkDirty();
     }
 
     /// <summary>Ends the rub: everything erased becomes one undoable
@@ -1509,6 +1574,7 @@ public sealed partial class PageCanvas : FrameworkElement
         _erasedThisDrag.AddRange(hits);
         // Hide erased strokes immediately; MainWindow commits on mouse-up.
         Strokes = Strokes.Except(hits).ToList();
+        MarkInkDirty();
         InvalidateVisual();
     }
 }

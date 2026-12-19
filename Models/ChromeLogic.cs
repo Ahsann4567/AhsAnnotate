@@ -23,6 +23,20 @@ public static class ChromeLogic
         return (Math.Clamp(x, 0, maxX), Math.Clamp(y, 0, maxY));
     }
 
+    /// <summary>Selection actions stack: right of the shape's right
+    /// corner, top-aligned; flips to the left side when the stage
+    /// edge leaves no room, always clamped inside the stage.</summary>
+    public static (double X, double Y) SelectionActionsPosition(
+        double shapeLeft, double shapeTop, double shapeRight,
+        double actionsW, double actionsH, double stageW, double stageH,
+        double gap = 10)
+    {
+        double x = shapeRight + gap;
+        if (x + actionsW > stageW - 4)
+            x = shapeLeft - gap - actionsW;
+        return ClampPosition(x, shapeTop, actionsW, actionsH, stageW, stageH);
+    }
+
     /// <summary>Default collapsed-pill spot: bottom-LEFT corner with a
     /// small margin, inside the stage (teacher's preference: the round
     /// bubble tucks into the left side by default).</summary>

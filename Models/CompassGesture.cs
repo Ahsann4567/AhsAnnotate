@@ -32,7 +32,7 @@ public static class CompassGesture
 
     /// <summary>Once the sweep passes this angle the radius locks, so the
     /// hand wobbling in/out while going around cannot change the circle.</summary>
-    public const double RadiusLockSweepRad = 0.26; // ~15 degrees
+    public const double RadiusLockSweepRad = 0.61; // ~35 degrees: forgiving
 
     /// <summary>
     /// Decides a mouse release. <paramref name="sweepPress"/> is the
@@ -63,6 +63,22 @@ public static class CompassGesture
         if (locked) return (currentRadiusPt, true);
         bool lockNow = Math.Abs(sweepRad) >= RadiusLockSweepRad &&
                        cursorDistancePt >= MinRadiusPt;
-        return (cursorDistancePt, lockNow);
+        // Low-pass the radius while it is still adjustable so hand
+        // wobble on the board does not make the circle jump.
+        double radius = currentRadiusPt <= 0
+            ? cursorDistancePt
+            : currentRadiusPt + (cursorDistancePt - currentRadiusPt) * 0.45;
+        return (radius, lockNow);
+    }
+
+    /// <summary>Sweep snapped for drawing: near a full turn becomes
+    /// exactly a full circle; a tiny sweep also means full circle
+    /// (press, drag out, release = circle, the handy classroom move).</summary>
+    public static double SnapSweep(double sweepRad)
+    {
+        double abs = Math.Abs(sweepRad);
+        if (abs < 0.17 || abs > 2 * Math.PI - 0.21)
+            return sweepRad < 0 ? -2 * Math.PI : 2 * Math.PI;
+        return sweepRad;
     }
 }
