@@ -20,14 +20,29 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Generate icons
+        shell: pwsh
+        run: |
+          if (-not (Test-Path Assets/AnyInk.ico)) { Copy-Item Assets/AhsAnnotate.ico Assets/AnyInk.ico }
+          pip install pillow
+          # make_file_icons.py expects a Noto Sans Bold font at a Linux path; provide a Windows bold font there.
+          $fontDir = "$((Get-Location).Drive.Name):\usr\share\fonts\truetype\noto"
+          New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+          if (-not (Test-Path "$fontDir\NotoSans-Bold.ttf")) { Copy-Item "C:\Windows\Fonts\arialbd.ttf" "$fontDir\NotoSans-Bold.ttf" }
+          python tools/make_file_icons.py
+
       - name: Publish self-contained single-file exe
         run: >
-          dotnet publish AhsAnnotate.csproj -c Release -r win-x64
+          dotnet publish AnyInk.csproj -c Release -r win-x64
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true
           -o publish
+
+      - name: Copy legacy updater exe
+        shell: pwsh
+        run: Copy-Item publish/AnyInk.exe publish/AhsAnnotate.exe
 
       - name: Install Inno Setup
         shell: pwsh
@@ -35,16 +50,20 @@ jobs:
 
       - name: Build installer
         shell: pwsh
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DSourceExe="$env:GITHUB_WORKSPACE\publish\AhsAnnotate.exe" installer\AhsAnnotate.iss'
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceExe=..\publish\AnyInk.exe" installer\AnyInk.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Create GitHub Release with exe and setup attached
+      - name: Create or update GitHub release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
         run: |
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME publish/AhsAnnotate.exe installer/Output/AhsAnnotate-Setup.exe --clobber
+            gh release upload $env:GITHUB_REF_NAME publish/AnyInk.exe publish/AhsAnnotate.exe installer/Output/AnyInk-Setup.exe --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME publish/AhsAnnotate.exe installer/Output/AhsAnnotate-Setup.exe --title "AhsAnnotate $env:GITHUB_REF_NAME" --generate-notes
+            gh release create $env:GITHUB_REF_NAME publish/AnyInk.exe publish/AhsAnnotate.exe installer/Output/AnyInk-Setup.exe --title "AnyInk $env:GITHUB_REF_NAME" --generate-notes
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
