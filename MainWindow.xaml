@@ -43,6 +43,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -77,7 +78,7 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock x:Name="AppTitleText" Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.3.5" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.4.0" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -148,6 +149,18 @@
                         ToolTip="Export current page as PNG" Click="ExportPng_Click" IsEnabled="False">
                     <TextBlock Text="PNG"/>
                 </Button>
+                <Button x:Name="SaveProjectBtn" Grid.Column="6" Style="{StaticResource LabelButton}"
+                        Margin="10,0,0,0" IsEnabled="False"
+                        ToolTip="Save editable project (.ahsa): document + annotations together, re-editable on any PC (Ctrl+S; Ctrl+Shift+S = Save as)"
+                        Click="SaveProject_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconExport}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" Fill="Transparent"/>
+                        <TextBlock Text="Project" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="LibraryBtn" Grid.Column="7" Style="{StaticResource LabelButton}" Margin="10,0,0,0"
                         ToolTip="Document library — 500+ PDFs (Ctrl+L)" Click="Library_Click">
                     <StackPanel Orientation="Horizontal">
@@ -204,8 +217,30 @@
             </Grid>
         </Border>
 
+        <!-- Document tabs: windowed mode only (fullscreen shows just
+             the active tab). Library open adds/activates a tab; each
+             tab keeps its own page, zoom, ink and autosave. -->
+        <Border x:Name="TabBar" Grid.Row="1" Visibility="Collapsed"
+                Background="#0D1626"
+                BorderBrush="{StaticResource BorderBrush2}"
+                BorderThickness="0,0,0,1" Padding="10,5">
+            <DockPanel x:Name="TabBarContent">
+                <Button x:Name="TabPlusBtn" DockPanel.Dock="Right"
+                        Style="{StaticResource LabelButton}" Content="＋ Open"
+                        Margin="8,0,0,0" Padding="12,6" FontSize="12.5"
+                        ToolTip="Open another document in a new tab (Ctrl+O). Ctrl+Tab switches tabs."
+                        Click="TabPlus_Click"/>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled"
+                              PanningMode="HorizontalOnly">
+                    <StackPanel x:Name="TabStrip" Orientation="Horizontal"
+                                VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
         <!-- Stage -->
-        <Grid x:Name="Stage" Grid.Row="1">
+        <Grid x:Name="Stage" Grid.Row="2">
             <Grid.Background>
                 <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.9" RadiusY="0.9">
                     <GradientStop Color="#1B2A47" Offset="0"/>
@@ -234,6 +269,9 @@
                     <WrapPanel HorizontalAlignment="Center" Margin="0,16,0,0" MaxWidth="640">
                         <Button Style="{StaticResource AccentButton}" Content="Open files  (Ctrl+O)"
                                 Padding="22,10" FontSize="14" Click="Open_Click"/>
+                        <Button Style="{StaticResource LabelButton}" Content="Open project (.ahsa)"
+                                Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="OpenProject_Click"
+                                ToolTip="Open a saved AhsAnnotate project with editable annotations"/>
                         <Button Style="{StaticResource LabelButton}" Content="Import folder"
                                 Padding="22,10" FontSize="14" Margin="10,0,0,0" Click="ImportFolder_Click"/>
                         <Button Style="{StaticResource LabelButton}" Content="Desktop shortcut"
@@ -336,10 +374,18 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="GoToBox" FontSize="12.5" Padding="6,4"
-                                     ToolTip="Go to slide number (Ctrl+G)" KeyDown="GoToBox_KeyDown"/>
+                            <!-- Tap opens the in-app numeric keypad:
+                                 no reliance on the Windows touch
+                                 keyboard in fullscreen. Read-only so
+                                 tapping never summons the OS keyboard. -->
+                            <TextBox x:Name="GoToBox" FontSize="14" Padding="8,8" IsReadOnly="True"
+                                     Cursor="Hand" TextAlignment="Center"
+                                     ToolTip="Tap: type a slide number on the keypad (Ctrl+G)"
+                                     PreviewMouseDown="GoToBox_PreviewMouseDown"
+                                     PreviewTouchDown="GoToBox_PreviewTouchDown"/>
                             <Button Grid.Column="1" Style="{StaticResource LabelButton}" Content="Go"
-                                    Margin="6,0,0,0" Padding="14,8" MinHeight="42" Click="GoTo_Click"/>
+                                    Margin="6,0,0,0" Padding="14,8" MinHeight="42" Click="GoTo_Click"
+                                    ToolTip="Go to slide: opens the numeric keypad"/>
                         </Grid>
                     </StackPanel>
                 <ListBox x:Name="ThumbsList" Background="Transparent" BorderThickness="0"
@@ -622,26 +668,89 @@
                 </DockPanel>
             </Border>
 
-            <!-- Shapes / geometry box popover (Note 3 inspired) -->
+            <!-- Shapes popover, Note intelligent-identification style
+                 (teacher's reference): thickness slider + preview dot
+                 on top, shape icon grid at bottom-left (intelligent
+                 identification first), front-colour grid on the right
+                 with the eyedropper in its bottom-right cell, then the
+                 existing geometry instruments below. -->
             <Border x:Name="ShapesPop" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom" Width="340" Margin="300,0,0,76"
+                    VerticalAlignment="Bottom" Width="580" Margin="140,0,0,76"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
                 </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="SHAPES" Foreground="{StaticResource MutedBrush}"
-                               FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <UniformGrid x:Name="ShapePanel" Columns="4"/>
-                    <TextBlock Text="Drag on the page to draw. Shift = square / circle / 45°."
-                               Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
-                               TextWrapping="Wrap"/>
+                    <Grid>
+                        <TextBlock Text="Intelligent identification" Foreground="{StaticResource TextBrush}"
+                                   FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource ToolButton}" Width="34" Height="34"
+                                HorizontalAlignment="Right" Content="✕" FontSize="14"
+                                ToolTip="Close" Click="ClosePopovers_Click"/>
+                    </Grid>
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="140"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,12,0">
+                            <!-- Thickness slider + preview dot (top) -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="ShapeThickSlider" Minimum="0.8" Maximum="12"
+                                        TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center"
+                                        ToolTip="Shape thickness (same as pen thickness)"/>
+                                <Grid Grid.Column="1" Width="52" Height="52" Margin="10,0,0,0"
+                                      ToolTip="Ink size preview">
+                                    <Ellipse Fill="#1E293B" Stroke="{StaticResource BorderBrush2}"
+                                             StrokeThickness="1"/>
+                                    <Ellipse x:Name="ShapePreviewDot" Width="9" Height="9"
+                                             Fill="White" HorizontalAlignment="Center"
+                                             VerticalAlignment="Center"/>
+                                </Grid>
+                            </Grid>
+                            <TextBlock x:Name="ShapeThickValue" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11.5" Margin="2,2,0,0"/>
+                            <!-- Shape icon grid (bottom-left) -->
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="6"
+                                    Margin="0,8,0,0">
+                                <UniformGrid x:Name="ShapePanel" Columns="5"/>
+                            </Border>
+                            <Button x:Name="IntelligentToggleBtn" Style="{StaticResource LabelButton}"
+                                    MinHeight="46" Margin="0,8,0,0" FontSize="13"
+                                    Click="IntelligentToggle_Click"
+                                    ToolTip="On: draw a rough circle, rectangle, triangle, line or arrow and it snaps perfect. Off: pick a shape and drag it out.">
+                                <TextBlock x:Name="IntelligentToggleText" Text="Intelligent identification: On"/>
+                            </Button>
+                            <TextBlock x:Name="ShapeHintText"
+                                       Text="Draw a rough shape freehand — it snaps perfect."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="11.5"
+                                       Margin="2,7,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <!-- Colour grid (right): 5 front slots + eyedropper -->
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="FRONT COLOURS" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="10.5" FontWeight="Bold" Margin="0,8,0,0"/>
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="7" Margin="0,5,0,0">
+                                <UniformGrid x:Name="ShapeSlotPanel" Columns="3"/>
+                            </Border>
+                            <TextBlock Text="Tap a colour, then eyedropper picks from the slide into that slot."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="10.5"
+                                       TextWrapping="Wrap" Margin="2,7,0,0"/>
+                        </StackPanel>
+                    </Grid>
                     <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
                     <TextBlock Text="GEOMETRY BOX" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
                     <!-- Geometry box: icons only, name in tooltip -->
-                    <UniformGrid Columns="4">
+                    <UniformGrid Columns="8">
                         <Button x:Name="CompassBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="Compass_Click"
                                 ToolTip="Compass: press centre, drag out — circle grows with your finger, release to finish; drag around for an arc">
@@ -728,76 +837,259 @@
                 </StackPanel>
             </Border>
 
-            <!-- Go to slide -->
+            <!-- Go to slide: in-app numeric keypad (big touch keys).
+                 Works in fullscreen on the smartboard without the
+                 Windows touch keyboard; physical digits also work. -->
             <Border x:Name="GoToOverlay" Visibility="Collapsed" HorizontalAlignment="Center"
-                    VerticalAlignment="Center" Width="300"
+                    VerticalAlignment="Center" Width="330"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
-                    BorderThickness="1" CornerRadius="16" Padding="24,20">
+                    BorderThickness="1" CornerRadius="16" Padding="20,16">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
                 <StackPanel>
-                    <TextBlock x:Name="GoToLabel" Text="Go to slide" Foreground="{StaticResource TextBrush}"
-                               FontSize="15" FontWeight="Bold"/>
-                    <TextBox x:Name="GoToBigBox" FontSize="16" Padding="9,7" Margin="0,12,0,0"
-                             KeyDown="GoToBigBox_KeyDown"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                        <Button Style="{StaticResource LabelButton}" Content="Cancel" Click="GoToCancel_Click"/>
-                        <Button Style="{StaticResource AccentButton}" Content="Go" Margin="8,0,0,0"
-                                Click="GoToBig_Click"/>
-                    </StackPanel>
+                    <Grid>
+                        <TextBlock x:Name="GoToLabel" Text="Go to slide" Foreground="{StaticResource TextBrush}"
+                                   FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource ToolButton}" Width="38" Height="38"
+                                HorizontalAlignment="Right" Content="✕" FontSize="15"
+                                ToolTip="Close keypad" Click="GoToCancel_Click"/>
+                    </Grid>
+                    <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                            BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,10,0,0">
+                        <TextBlock x:Name="GoToDisplay" Text="1" FontSize="26" FontWeight="Bold"
+                                   Foreground="{StaticResource TextBrush}" TextAlignment="Center"/>
+                    </Border>
+                    <UniformGrid x:Name="KeypadPanel" Columns="3" Margin="0,10,0,0"/>
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource LabelButton}" Content="Cancel" MinHeight="54"
+                                FontSize="14" Margin="0,0,4,0" Click="GoToCancel_Click"/>
+                        <Button Grid.Column="1" Style="{StaticResource AccentButton}" Content="Go"
+                                MinHeight="54" FontSize="16" Margin="4,0,0,0" Click="GoToBig_Click"/>
+                    </Grid>
                 </StackPanel>
             </Border>
 
-            <!-- Pen / highlighter options popover (Note style + colour wheel) -->
+            <!-- Pen options popover, Note-style picker (teacher's
+                 reference): thickness slider on top with a live size
+                 preview dot, realistic pen tray at bottom-left,
+                 colour grid on the right with the eyedropper in its
+                 bottom-right cell. The grid is the SAME five front
+                 slots as the toolbar; wheel/hex below edits the
+                 selected slot. No PRO badges, everything usable. -->
             <Border x:Name="PenPop" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom" Width="272" Margin="150,0,0,72"
+                    VerticalAlignment="Bottom" Width="470" Margin="110,0,0,72"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
                 </Border.Effect>
                 <StackPanel>
-                    <TextBlock x:Name="PenPopTitle" Text="PEN" Foreground="{StaticResource MutedBrush}"
-                               FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <UniformGrid x:Name="PenTypePanel" Columns="4"/>
-                    <!-- Laser lives inside the highlighter options
-                         (teacher's request); shown only in highlighter
-                         mode, keyboard L still works everywhere. -->
-                    <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="52"
-                            Margin="0,2,0,2" Visibility="Collapsed"
-                            ToolTip="Laser pointer (L) — fading trail, never saved"
-                            Click="Laser_Click">
-                        <Path Data="{StaticResource IconLaser}" Width="26" Height="26" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                    </Button>
-                    <!-- Thickness: three circles, small / medium / large.
-                         One tap, instant (no slider lag). -->
-                    <StackPanel x:Name="PenThicknessPanel" Orientation="Horizontal"
-                                HorizontalAlignment="Center" Margin="0,10,0,2"/>
-                    <WrapPanel x:Name="PopColorPanel" Margin="0,10,0,0"/>
-                    <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
-                    <TextBlock Text="COLOUR WHEEL" Foreground="{StaticResource MutedBrush}"
-                               FontSize="11" FontWeight="Bold" Margin="0,0,0,6"/>
-                    <controls:ColorWheel x:Name="ColorWheelControl" Width="168" Height="168"
-                                         HorizontalAlignment="Center"
-                                         ToolTip="Drag to pick any colour"/>
-                    <Grid Margin="0,8,0,2">
-                        <Path Data="{StaticResource IconSun}" Width="17" Height="17" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Brightness"/>
+                    <Grid>
+                        <TextBlock Text="PEN" Foreground="{StaticResource MutedBrush}"
+                                   FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource ToolButton}" Width="34" Height="34"
+                                HorizontalAlignment="Right" Content="✕" FontSize="14"
+                                ToolTip="Close" Click="ClosePopovers_Click"/>
                     </Grid>
-                    <Slider x:Name="BrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
-                            ToolTip="Colour brightness"/>
-                    <Grid Margin="0,8,0,0">
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="140"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,12,0">
+                            <!-- Thickness slider + preview dot (top) -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="PenThickSlider" Minimum="0.8" Maximum="12"
+                                        TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center"
+                                        ToolTip="Pen thickness"/>
+                                <Grid Grid.Column="1" Width="52" Height="52" Margin="10,0,0,0"
+                                      ToolTip="Ink size preview">
+                                    <Ellipse Fill="#1E293B" Stroke="{StaticResource BorderBrush2}"
+                                             StrokeThickness="1"/>
+                                    <Ellipse x:Name="PenPreviewDot" Width="9" Height="9"
+                                             Fill="White" HorizontalAlignment="Center"
+                                             VerticalAlignment="Center"/>
+                                </Grid>
+                            </Grid>
+                            <TextBlock x:Name="PenThickValue" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11.5" Margin="2,2,0,0"/>
+                            <!-- Pen tray (bottom-left) -->
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="6,8,6,4"
+                                    Margin="0,8,0,0">
+                                <UniformGrid x:Name="PenTypePanel" Columns="4"/>
+                            </Border>
+                        </StackPanel>
+                        <!-- Colour grid (right): 5 front slots + eyedropper -->
+                        <StackPanel Grid.Column="1">
+                            <Grid>
+                                <TextBlock Text="FRONT COLOURS" Foreground="{StaticResource MutedBrush}"
+                                           FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                <Button x:Name="PenResetColoursBtn" Style="{StaticResource ToolButton}"
+                                        Width="32" Height="32" HorizontalAlignment="Right"
+                                        ToolTip="Reset front colours to white, yellow, green, pink, blue"
+                                        Click="ResetColours_Click">
+                                    <Path Data="{StaticResource IconRefresh}" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                </Button>
+                            </Grid>
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="7" Margin="0,5,0,0">
+                                <UniformGrid x:Name="PenSlotPanel" Columns="3"/>
+                            </Border>
+                            <TextBlock Text="Tap a colour, then wheel / hex / eyedropper edits that slot."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="10.5"
+                                       TextWrapping="Wrap" Margin="2,7,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,12,0,11"/>
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Border x:Name="CurrentColorPreview" Width="34" Height="30" CornerRadius="8"
-                                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
-                                Background="#DC2626"/>
-                        <TextBox x:Name="HexBox" Grid.Column="1" Margin="8,0,0,0" FontSize="13"
-                                 Padding="8,5" ToolTip="Hex colour, e.g. #2563EB — press Enter"/>
+                        <controls:ColorWheel x:Name="ColorWheelControl" Width="150" Height="150"
+                                             ToolTip="Drag to pick any colour for the selected front slot"/>
+                        <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                            <TextBlock Text="COLOUR WHEEL" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11" FontWeight="Bold"/>
+                            <Grid Margin="0,7,0,2">
+                                <Path Data="{StaticResource IconSun}" Width="17" Height="17" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Brightness"/>
+                            </Grid>
+                            <Slider x:Name="BrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
+                                    ToolTip="Colour brightness"/>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="CurrentColorPreview" Width="34" Height="30" CornerRadius="8"
+                                        BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                                        Background="White"/>
+                                <TextBox x:Name="HexBox" Grid.Column="1" Margin="8,0,0,0" FontSize="13"
+                                         Padding="8,5" ToolTip="Hex colour, e.g. #2563EB — press Enter"/>
+                            </Grid>
+                            <TextBlock x:Name="RecentLabel" Text="RECENT" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11" FontWeight="Bold" Margin="0,11,0,4"
+                                       Visibility="Collapsed"/>
+                            <WrapPanel x:Name="RecentPanel"/>
+                        </StackPanel>
                     </Grid>
-                    <TextBlock x:Name="RecentLabel" Text="RECENT" Foreground="{StaticResource MutedBrush}"
-                               FontSize="11" FontWeight="Bold" Margin="0,11,0,4"
-                               Visibility="Collapsed"/>
-                    <WrapPanel x:Name="RecentPanel"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Highlighter options popover: same Note-style layout,
+                 its own thickness slider/preview and tray (highlighter
+                 + laser), same five front colour slots on the right. -->
+            <Border x:Name="HighlighterPop" Visibility="Collapsed" HorizontalAlignment="Left"
+                    VerticalAlignment="Bottom" Width="470" Margin="150,0,0,72"
+                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
+                    BorderThickness="1" CornerRadius="14" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
+                <StackPanel>
+                    <Grid>
+                        <TextBlock Text="HIGHLIGHTER" Foreground="{StaticResource MutedBrush}"
+                                   FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource ToolButton}" Width="34" Height="34"
+                                HorizontalAlignment="Right" Content="✕" FontSize="14"
+                                ToolTip="Close" Click="ClosePopovers_Click"/>
+                    </Grid>
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="140"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,12,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="HlThickSlider" Minimum="4" Maximum="32"
+                                        TickFrequency="0.5" IsSnapToTickEnabled="True"
+                                        VerticalAlignment="Center"
+                                        ToolTip="Highlighter thickness"/>
+                                <Grid Grid.Column="1" Width="52" Height="52" Margin="10,0,0,0"
+                                      ToolTip="Ink size preview">
+                                    <Ellipse Fill="#1E293B" Stroke="{StaticResource BorderBrush2}"
+                                             StrokeThickness="1"/>
+                                    <Ellipse x:Name="HlPreviewDot" Width="38" Height="38"
+                                             Fill="#73FACC15" HorizontalAlignment="Center"
+                                             VerticalAlignment="Center"/>
+                                </Grid>
+                            </Grid>
+                            <TextBlock x:Name="HlThickValue" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11.5" Margin="2,2,0,0"/>
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="6,8,6,4"
+                                    Margin="0,8,0,0">
+                                <UniformGrid x:Name="HlTrayPanel" Columns="2"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <Grid>
+                                <TextBlock Text="FRONT COLOURS" Foreground="{StaticResource MutedBrush}"
+                                           FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                <Button x:Name="HlResetColoursBtn" Style="{StaticResource ToolButton}"
+                                        Width="32" Height="32" HorizontalAlignment="Right"
+                                        ToolTip="Reset front colours to white, yellow, green, pink, blue"
+                                        Click="ResetColours_Click">
+                                    <Path Data="{StaticResource IconRefresh}" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                </Button>
+                            </Grid>
+                            <Border Background="#0A101F" BorderBrush="{StaticResource BorderBrush2}"
+                                    BorderThickness="1" CornerRadius="12" Padding="7" Margin="0,5,0,0">
+                                <UniformGrid x:Name="HlSlotPanel" Columns="3"/>
+                            </Border>
+                            <TextBlock Text="Tap a colour, then wheel / hex / eyedropper edits that slot."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="10.5"
+                                       TextWrapping="Wrap" Margin="2,7,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,12,0,11"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <controls:ColorWheel x:Name="HlColorWheelControl" Width="150" Height="150"
+                                             ToolTip="Drag to pick any colour for the selected front slot"/>
+                        <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                            <TextBlock Text="COLOUR WHEEL" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11" FontWeight="Bold"/>
+                            <Grid Margin="0,7,0,2">
+                                <Path Data="{StaticResource IconSun}" Width="17" Height="17" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Brightness"/>
+                            </Grid>
+                            <Slider x:Name="HlBrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
+                                    ToolTip="Colour brightness"/>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="HlCurrentColorPreview" Width="34" Height="30" CornerRadius="8"
+                                        BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                                        Background="#FACC15"/>
+                                <TextBox x:Name="HlHexBox" Grid.Column="1" Margin="8,0,0,0" FontSize="13"
+                                         Padding="8,5" ToolTip="Hex colour, e.g. #FACC15 — press Enter"/>
+                            </Grid>
+                            <TextBlock x:Name="HlRecentLabel" Text="RECENT" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11" FontWeight="Bold" Margin="0,11,0,4"
+                                       Visibility="Collapsed"/>
+                            <WrapPanel x:Name="HlRecentPanel"/>
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -842,7 +1134,7 @@
                     <TextBlock Text="Your page. Your zoom. Your ink."
                                Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
                                HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.5"
+                    <TextBlock x:Name="AboutVersionText" Text="Version 0.4.0"
                                Foreground="{StaticResource MutedBrush}" FontSize="12"
                                HorizontalAlignment="Center" Margin="0,6,0,0"/>
                     <Ellipse Width="104" Height="104" HorizontalAlignment="Center" Margin="0,16,0,0"
@@ -897,6 +1189,30 @@
                     </Grid>
                     <Slider x:Name="PageBrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
                             ToolTip="Page colour brightness"/>
+                    <!-- Exact colour code + eyedropper: sample any part
+                         of the slide, or type the hex code directly. -->
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="PageColourPreview" Width="44" Height="44" CornerRadius="9"
+                                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                                Background="White" ToolTip="Current page colour"/>
+                        <TextBox x:Name="PageColourHexBox" Grid.Column="1" Margin="8,0,0,0"
+                                 FontSize="14" Padding="8,9" VerticalAlignment="Center"
+                                 ToolTip="Exact hex colour code, e.g. #1E3A8A — press Enter"
+                                 KeyDown="PageColourHexBox_KeyDown"/>
+                        <Button Grid.Column="2" Style="{StaticResource ToolButton}" Width="48" Height="48"
+                                Margin="8,0,0,0" Click="PageColourEyedropper_Click"
+                                ToolTip="Eyedropper: tap, then tap any part of the slide to use its exact colour">
+                            <Path Data="{StaticResource IconEyedropper}" Width="22" Height="22" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                    </Grid>
                     <Button Style="{StaticResource AccentButton}" Content="Done"
                             MinHeight="46" Margin="0,12,0,0" Click="PageColourDone_Click"/>
                 </StackPanel>
@@ -1015,6 +1331,14 @@
                         <Path Data="{StaticResource IconSelect}" Width="18" Height="18" Stretch="Uniform"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               StrokeThickness="1.9" StrokeLineJoin="Round" StrokeDashArray="3 2" Fill="Transparent"/>
+                    </Button>
+                    <Button x:Name="LassoBtn" Style="{StaticResource ToolButton}" Tag="Lasso"
+                            ToolTip="Lasso (Q): draw a loop around annotations to select them, then move / resize / duplicate / delete"
+                            Click="Tool_Click">
+                        <Path Data="{StaticResource IconLasso}" Width="18" Height="18" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeDashArray="3 2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
                     </Button>
 
                     <Border Style="{StaticResource Divider}"/>
@@ -1139,7 +1463,7 @@
                  near-black on light). Hit-test invisible. -->
             <controls:OutlinedText x:Name="ClockText" Text="--:--:--"
                                    HorizontalAlignment="Right" VerticalAlignment="Top"
-                                   Margin="0,7,30,0" IsHitTestVisible="False"/>
+                                   Margin="0,16,30,0" IsHitTestVisible="False"/>
         </Grid>
     </Grid>
 </Window>

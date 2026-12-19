@@ -81,6 +81,14 @@ public static class ShellIntegration
         SetKey(ShellLogic.ProgIdIconKey, "", ShellLogic.DefaultIcon(exe));
         SetKey(ShellLogic.ProgIdCommandKey, "", ShellLogic.OpenCommand(exe));
         SetKey(ShellLogic.PdfOpenWithKey, ShellLogic.ProgId, "");
+        // .ahsa projects open the same way (double-click / Open with).
+        SetKey(ShellLogic.ProjectProgIdKey, "",
+               ShellLogic.ProjectProgIdDescription);
+        SetKey(ShellLogic.ProjectProgIdIconKey, "",
+               ShellLogic.DefaultIcon(exe));
+        SetKey(ShellLogic.ProjectProgIdCommandKey, "",
+               ShellLogic.OpenCommand(exe));
+        SetKey(ShellLogic.ProjectOpenWithKey, ShellLogic.ProjectProgId, "");
 
         // Tell Explorer the association list changed so "Open with"
         // picks it up without a sign-out.

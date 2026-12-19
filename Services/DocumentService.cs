@@ -14,6 +14,9 @@ public sealed class OpenDocument
     public bool IsImage { get; init; }
     public byte[]? PdfBytes { get; init; }
     public BitmapSource? ImageBitmap { get; init; }
+    /// <summary>Original image file bytes (image documents), kept so a
+    /// .ahsa project can embed the source exactly as it was.</summary>
+    public byte[]? ImageBytes { get; init; }
 
     /// <summary>Page sizes in PDF points.</summary>
     public required IReadOnlyList<Size> PageSizes { get; init; }
@@ -51,9 +54,15 @@ public static class DocumentService
         };
     }
 
-    public static OpenDocument OpenImage(string path)
+    public static OpenDocument OpenImage(string path) =>
+        OpenImageBytes(path, File.ReadAllBytes(path), Path.GetFileName(path));
+
+    /// <summary>Image document from embedded bytes (project file):
+    /// SourcePath is the .ahsa path, DisplayName the original name.</summary>
+    public static OpenDocument OpenImageBytes(string sourcePath, byte[] bytes,
+                                              string displayName)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = new MemoryStream(bytes);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         var frame = decoder.Frames[0];
         frame.Freeze();
@@ -62,10 +71,11 @@ public static class DocumentService
                             Math.Max(1, frame.PixelHeight * 72.0 / 96.0));
         return new OpenDocument
         {
-            SourcePath = path,
-            DisplayName = Path.GetFileName(path),
+            SourcePath = sourcePath,
+            DisplayName = displayName,
             IsImage = true,
             ImageBitmap = frame,
+            ImageBytes = bytes,
             PageSizes = new[] { size }
         };
     }
@@ -146,8 +156,9 @@ public static class DocumentService
     }
 
     /// <summary>
-    /// Detects the background colour of a rendered page bitmap (border-ring
-    /// dominant colour) so an added blank page matches the slide colour.
+    /// Exact background colour of a rendered page bitmap: the most
+    /// common exact edge pixel colour, so an added blank page matches
+    /// the slide background hex-for-hex, no visible difference.
     /// </summary>
     public static string SampleBackgroundColor(BitmapSource? bitmap)
     {
@@ -161,7 +172,7 @@ public static class DocumentService
             int stride = bgra.PixelWidth * 4;
             var pixels = new byte[stride * bgra.PixelHeight];
             bgra.CopyPixels(pixels, stride, 0);
-            return Models.ColorMath.DominantBorderColor(
+            return Models.ColorMath.ExactBorderColor(
                 pixels, bgra.PixelWidth, bgra.PixelHeight, stride);
         }
         catch

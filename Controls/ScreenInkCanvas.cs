@@ -87,9 +87,10 @@ public sealed class ScreenInkCanvas : FrameworkElement
         }
 
         // One filled vector ribbon, same as page ink: smooth edges,
-        // no segment scalloping.
-        var smoothed = InkSmoothing.Smooth(pts);
-        var outline = InkGeometry.RibbonOutline(smoothed, stroke.Width / 0.8);
+        // no segment scalloping. Points are already input-filtered /
+        // smoothed at commit — re-smoothing every stroke on every
+        // repaint was pure lag, so draw them as stored.
+        var outline = InkGeometry.RibbonOutline(pts, stroke.Width);
         if (outline.Count < 3) return;
         // Nonzero fill: EvenOdd holes at self-overlap showed dark
         // blotches where ink crossed itself.

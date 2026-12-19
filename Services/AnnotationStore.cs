@@ -183,6 +183,20 @@ public static class AnnotationStore
     /// </summary>
     public static bool HasAnnotations(string sourcePath) => HasAnnotations(AnnotationsDir, sourcePath);
 
+    /// <summary>True when an autosave file exists for this source at
+    /// all — even an empty one (teacher deleted every stroke). Used
+    /// for project files: an existing autosave is newer than the
+    /// annotations embedded in the .ahsa and wins on reopen.</summary>
+    public static bool HasAutosaveFile(string sourcePath)
+    {
+        try
+        {
+            string file = PathFor(sourcePath);
+            return File.Exists(file) || File.Exists(file + ".bak");
+        }
+        catch { return false; }
+    }
+
     public static bool HasAnnotations(string annotationsDir, string sourcePath)
     {
         try

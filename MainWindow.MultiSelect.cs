@@ -289,8 +289,55 @@ public partial class MainWindow
                 PageBrightnessSlider.Value = PageColourWheel.Brightness;
         }
         finally { _syncingPageColour = false; }
+        SyncPageColourUi(current);
         if (PageColourPop != null) PageColourPop.Visibility = Visibility.Visible;
     }
+
+    /// <summary>Exact hex code + preview swatch mirror the current
+    /// page colour (shown as #RRGGBB; stored canonical #AARRGGBB).</summary>
+    private void SyncPageColourUi(string hex)
+    {
+        string? parsed = ColorMath.ParseHex(hex);
+        if (parsed == null) return;
+        if (PageColourPreview != null)
+            PageColourPreview.Background =
+                new SolidColorBrush(ParseHexColor(parsed));
+        if (PageColourHexBox != null && !PageColourHexBox.IsKeyboardFocused)
+            PageColourHexBox.Text = "#" + parsed[3..];
+    }
+
+    private void PageColourHexBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || PageColourHexBox == null) return;
+        string? parsed = ColorMath.ParseHex(PageColourHexBox.Text);
+        if (parsed != null)
+        {
+            ApplyPageColour(parsed);
+            _syncingPageColour = true;
+            try
+            {
+                PageColourWheel?.SetColor(parsed);
+                if (PageBrightnessSlider != null && PageColourWheel != null)
+                    PageBrightnessSlider.Value = PageColourWheel.Brightness;
+            }
+            finally { _syncingPageColour = false; }
+            PageColourHexBox.Text = "#" + parsed[3..];
+        }
+        else
+        {
+            // Invalid code: revert to the colour actually in use.
+            SyncPageColourUi(_stickyPageColor ?? "#FFFFFFFF");
+            if (PageColourHexBox != null)
+                PageColourHexBox.Text =
+                    "#" + (ColorMath.ParseHex(_stickyPageColor) ?? "#FFFFFFFF")[3..];
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>Eyedropper for the page colour: next tap samples any
+    /// part of the slide exactly (see OnEyedropperPicked).</summary>
+    private void PageColourEyedropper_Click(object sender, RoutedEventArgs e) =>
+        ArmEyedropper(EyedropperTarget.PageColour);
 
     private void ApplyPageColour(string hex)
     {
@@ -324,6 +371,7 @@ public partial class MainWindow
                 ScheduleAutosave();
             }
         }
+        SyncPageColourUi(parsed);
         // Refresh every swatch so the sticky colour is visible at a glance.
         var stickyBrush = new SolidColorBrush(ParseHexColor(parsed));
         for (int i = 0; i < _thumbs.Count && i < _pages.Count; i++)

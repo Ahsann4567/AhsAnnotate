@@ -6,16 +6,22 @@ using AhsAnnotate.Models;
 namespace AhsAnnotate;
 
 /// <summary>
-/// Screen-annotation bubble mode: AhsAnnotate shrinks to a small round
-/// floating bubble so the teacher can use a browser or any app behind
-/// it, then tap the bubble to draw over whatever is on screen.
-/// Document/session stay exactly as they were; exiting returns here.
+/// Screen annotation: clicking Screen goes straight to the drawing
+/// overlay over whatever app is behind, with the bottom toolbar in
+/// its own flush bottom-centre position and the Screen toggle
+/// visible/active in it — clicking Screen again returns exactly
+/// where the teacher was, fullscreen state, page, zoom and toolbar
+/// position all restored (the main window is only hidden, never
+/// resized or refit). The bubble remains as the minimize state
+/// (Esc / ●) for using the app behind without ink.
 /// </summary>
 public partial class MainWindow
 {
     private BubbleWindow? _bubble;
     private ScreenAnnotateWindow? _overlay;
     private bool _screenAnnotateMode;
+    /// <summary>Fullscreen state to restore on return from Screen.</summary>
+    private bool _screenReturnFullscreen;
     private IntPtr _prevForeground;
     private Point? _bubblePos; // remembered during the session
 
@@ -27,14 +33,19 @@ public partial class MainWindow
         if (_screenAnnotateMode) return;
         try
         {
-            if (_fullscreen) ToggleFullscreen();
+            // Remember the exact place to return to. Fullscreen is
+            // NOT toggled off: the main window keeps its fullscreen
+            // bounds/topmost while hidden, so returning restores the
+            // identical fullscreen view (page, zoom, toolbar).
+            _screenReturnFullscreen = _fullscreen;
             ClosePopovers();
             SaveCurrentSync();
 
             EnsureScreenAnnotateWindows();
             _screenAnnotateMode = true;
 
-            // Default: left side of the monitor this window is on.
+            // Bubble position for the minimize state: left side of
+            // the monitor this window is on (remembered after drag).
             var monitor = FullMonitorRectDip();
             var (x, y) = _bubblePos is { } remembered
                 ? ScreenInkLogic.ClampBubble(remembered.X, remembered.Y, 68,
@@ -48,8 +59,11 @@ public partial class MainWindow
             _bubble!.Left = x;
             _bubble.Top = y;
 
+            // Straight to the overlay (toolbar flush bottom-centre,
+            // Screen toggle visible) instead of only the bubble:
+            // the teacher clicked Screen to write on the screen.
             Hide();
-            _bubble.Show(); // ShowActivated=false: focus stays where it was
+            ShowOverlay();
         }
         catch (Exception ex)
         {
@@ -115,6 +129,7 @@ public partial class MainWindow
     {
         if (!_screenAnnotateMode || _overlay == null || _bubble == null) return;
         _prevForeground = GetForegroundWindow();
+        _overlay.ResetToolbarPosition(); // flush bottom-centre, its own place
         var rect = BubbleMonitorRectDip();
         _overlay.Left = rect.Left;
         _overlay.Top = rect.Top;
@@ -132,22 +147,17 @@ public partial class MainWindow
     /// stored beside the autosave JSON). Returns false when no document
     /// is open so the overlay just saves the PNG instead.
     /// </summary>
-    private bool InsertScreenshotPage(byte[] pngBytes)
+    private bool InsertScreenshotPage(ScreenshotInsert shot)
     {
-        if (_doc == null || CurrentEntry == null || pngBytes.Length == 0)
+        if (_doc == null || CurrentEntry == null || shot.PngBytes.Length == 0)
             return false;
         try
         {
-            int pxW, pxH;
-            using (var ms = new System.IO.MemoryStream(pngBytes))
-            {
-                var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
-                    ms, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
-                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-                pxW = decoder.Frames[0].PixelWidth;
-                pxH = decoder.Frames[0].PixelHeight;
-            }
+            // Pixel size comes with the capture: no PNG decode here
+            // (that decode + re-render was the ＋Slide freeze).
+            int pxW = shot.PixelWidth, pxH = shot.PixelHeight;
             if (pxW <= 0 || pxH <= 0) return false;
+            byte[] pngBytes = shot.PngBytes;
             var current = CurrentEntry;
             double widthPt = Math.Max(72, current.WidthPt);
             double heightPt = Math.Clamp(widthPt * pxH / pxW, 72, 2000);
@@ -158,8 +168,10 @@ public partial class MainWindow
             _pages.Insert(index, entry);
             PushUndo(new UndoEntry(new(), new(),
                 Page: new PageOp(entry, index, true, new())));
-            AfterSequenceChanged(index);
-            SaveCurrentSync(); // sequence + image reference survive a crash
+            // Seed the render cache with the captured bitmap so the
+            // new slide swaps in instantly, no decode/render wait.
+            AfterSequenceChanged(index, shot.Bitmap);
+            ScheduleAutosave(); // sequence + image ref survive a crash
             return true;
         }
         catch (Exception ex)
@@ -185,9 +197,16 @@ public partial class MainWindow
         _screenAnnotateMode = false;
         _overlay?.Hide();
         _bubble?.Hide();
+        // Return exactly where the teacher was: the window was only
+        // hidden, so fullscreen bounds, page, zoom/pan and the bottom
+        // toolbar position are already identical. Reassert topmost
+        // for the fullscreen case (Explorer may have reclaimed it).
+        if (_screenReturnFullscreen && _fullscreen)
+            Topmost = true;
         Show();
         Activate();
         Focus();
+        AnchorToolbar(); // flush bottom-centre, as always
     }
 
     /// <summary>Called from OnClosing so bubble/overlay never keep the

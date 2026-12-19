@@ -80,42 +80,54 @@ public static class ColorMath
     }
 
     /// <summary>
-    /// Dominant background colour of a rendered page: samples the border
-    /// ring of BGRA pixels (corners/edges are almost always slide
-    /// background, not content), quantizes to 16-step buckets, takes the
-    /// winning bucket's average. White/black/custom slide colours are
-    /// detected faithfully. Falls back to white on empty input.
+    /// EXACT background colour of a rendered page: the most common
+    /// exact pixel colour in the border ring (corners/edges are
+    /// almost always slide background, not content). No quantizing,
+    /// no averaging — the returned hex is a colour that literally
+    /// occurs in the slide's edge pixels, so a blank page filled
+    /// with it is indistinguishable from the slide background
+    /// (the old bucket-average could land a few steps off and show
+    /// as a visible difference beside the original slide).
+    /// Transparent pixels are ignored; falls back to white on
+    /// empty input. A gradient background has no single exact
+    /// colour: the most common edge colour is the closest solid.
     /// </summary>
-    public static string DominantBorderColor(byte[]? bgra, int width, int height, int stride)
+    public static string ExactBorderColor(byte[]? bgra, int width, int height, int stride)
     {
         if (bgra == null || width <= 0 || height <= 0 || stride < width * 4)
             return "#FFFFFFFF";
 
-        var buckets = new Dictionary<int, (long Count, long R, long G, long B)>();
+        var counts = new Dictionary<int, long>();
         int ring = Math.Max(2, Math.Min(width, height) / 40); // ~2.5% border
-        int step = Math.Max(1, Math.Min(width, height) / 220);
+        int step = Math.Max(1, Math.Min(width, height) / 400);
 
         void Sample(int x, int y)
         {
             int i = y * stride + x * 4;
-            if (i < 0 || i + 2 >= bgra.Length) return;
-            byte b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
-            int key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-            buckets.TryGetValue(key, out var acc);
-            buckets[key] = (acc.Count + 1, acc.R + r, acc.G + g, acc.B + b);
+            if (i < 0 || i + 3 >= bgra.Length) return;
+            if (bgra[i + 3] < 128) return; // transparent: not background
+            int key = (bgra[i + 2] << 16) | (bgra[i + 1] << 8) | bgra[i];
+            counts[key] = counts.GetValueOrDefault(key) + 1;
         }
 
         for (int x = 0; x < width; x += step)
             for (int y = 0; y < ring; y += step) { Sample(x, y); Sample(x, height - 1 - y); }
         for (int y = 0; y < height; y += step)
             for (int x = 0; x < ring; x += step) { Sample(x, y); Sample(width - 1 - x, y); }
+        // Corners at full weight: they are the purest background.
+        foreach (var (cx, cy) in new[] { (0, 0), (width - 1, 0),
+                                         (0, height - 1), (width - 1, height - 1) })
+            Sample(cx, cy);
 
-        if (buckets.Count == 0) return "#FFFFFFFF";
-        var best = buckets.Values.MaxBy(v => v.Count);
-        return ToHex((byte)(best.R / best.Count),
-                     (byte)(best.G / best.Count),
-                     (byte)(best.B / best.Count));
+        if (counts.Count == 0) return "#FFFFFFFF";
+        int best = counts.MaxBy(kv => kv.Value).Key;
+        return ToHex((byte)(best >> 16), (byte)(best >> 8), (byte)best);
     }
+
+    /// <summary>Kept name for existing callers: now exact (see
+    /// <see cref="ExactBorderColor"/>), never an averaged colour.</summary>
+    public static string DominantBorderColor(byte[]? bgra, int width, int height, int stride) =>
+        ExactBorderColor(bgra, width, height, stride);
 
     /// <summary>
     /// Sticky page-colour rule: once the teacher picks a colour for new

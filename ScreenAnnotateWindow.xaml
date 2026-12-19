@@ -22,10 +22,13 @@
         </Border>
 
         <!-- Floating annotation toolbar -->
+        <!-- Same home as the main bottom toolbar: flush bottom-centre.
+             The Screen toggle stays visible/active here; clicking it
+             returns to AhsAnnotate exactly where the teacher was. -->
         <Border x:Name="OverlayToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                Margin="0,0,0,16" Background="{StaticResource PanelBrush}"
-                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
-                CornerRadius="17" Padding="9,7">
+                Margin="0" Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1,1,1,0"
+                CornerRadius="17,17,0,0" Padding="9,7,9,5">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.55" Color="Black"/>
             </Border.Effect>
@@ -101,6 +104,18 @@
 
                 <Border Style="{StaticResource Divider}"/>
 
+                <Button x:Name="OvScreenBtn" Style="{StaticResource ToolButton}" Width="74"
+                        ToolTip="Screen: back to AhsAnnotate, exactly where you were (fullscreen restored)"
+                        Click="OvScreen_Click">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconScreen}" Width="16" Height="16" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Fill="Transparent" VerticalAlignment="Center"/>
+                        <TextBlock Text="Screen" FontSize="12" FontWeight="Bold"
+                                   Margin="5,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="OvBubbleBtn" Style="{StaticResource ToolButton}" Content="●"
                         FontSize="15" Foreground="{StaticResource AccentSoftBrush}"
                         ToolTip="Back to bubble — ink stays, use any app behind (Esc)"

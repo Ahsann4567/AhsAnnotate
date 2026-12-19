@@ -21,6 +21,19 @@ public static class ShellLogic
     public const string ProgIdCommandKey = ProgIdKey + @"\shell\open\command";
     public const string PdfOpenWithKey = @"Software\Classes\.pdf\OpenWithProgids";
 
+    // .ahsa project "Open with" (same per-user pattern as PDF; the
+    // default app for .ahsa, if any, is never stolen).
+    public const string ProjectProgId = "AhsAnnotate.Project";
+    public const string ProjectProgIdDescription =
+        "AhsAnnotate project (editable annotations)";
+    public const string ProjectProgIdKey =
+        @"Software\Classes\" + ProjectProgId;
+    public const string ProjectProgIdIconKey = ProjectProgIdKey + @"\DefaultIcon";
+    public const string ProjectProgIdCommandKey =
+        ProjectProgIdKey + @"\shell\open\command";
+    public const string ProjectOpenWithKey =
+        @"Software\Classes\.ahsa\OpenWithProgids";
+
     public static string ShortcutPath(string desktopDir) =>
         Path.Combine(desktopDir, ShortcutName);
 

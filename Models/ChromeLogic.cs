@@ -162,8 +162,10 @@ public static class ChromeLogic
         return dx < 0 ? 1 : -1;
     }
 
-    /// <summary>Pen thickness presets: small / medium / large circles.</summary>
-    public static readonly double[] ThicknessPresets = { 1.8, 3.0, 5.0 };
+    /// <summary>Pen thickness presets (small/medium/large circles);
+    /// canonical values live in InkPalette with the highlighter's.</summary>
+    public static readonly double[] ThicknessPresets =
+        InkPalette.PenThicknessPresets;
 
     /// <summary>Clock text from Windows system time, 12-hour with
     /// seconds, e.g. "5:18:42 PM" (teacher confirmed: keep format).</summary>

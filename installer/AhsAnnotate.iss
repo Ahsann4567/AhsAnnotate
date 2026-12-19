@@ -13,7 +13,7 @@
   #define SourceExe "..\publish\AhsAnnotate.exe"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.3.5"
+  #define AppVersion "0.4.0"
 #endif
 
 #define AppName "AhsAnnotate"
@@ -72,7 +72,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
-Name: "pdfopenwith"; Description: "Add AhsAnnotate to the PDF ""Open with"" menu (does not change your default PDF app)"; GroupDescription: "Integration:"; Flags: checkedonce
+Name: "pdfopenwith"; Description: "Add AhsAnnotate to the PDF and .ahsa project ""Open with"" menus (does not change your default PDF app)"; GroupDescription: "Integration:"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
@@ -91,6 +91,11 @@ Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.PDF"; ValueType: string; Value
 Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.PDF\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: pdfopenwith
 Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.PDF\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: pdfopenwith
 Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "AhsAnnotate.PDF"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfopenwith
+; .ahsa project "Open with" registration (per-user, same pattern).
+Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project"; ValueType: string; ValueName: ""; ValueData: "AhsAnnotate project (editable annotations)"; Flags: uninsdeletekey; Tasks: pdfopenwith
+Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0""; Flags: uninsdeletekey; Tasks: pdfopenwith
+Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: pdfopenwith
+Root: HKCU; Subkey: "Software\Classes\.ahsa\OpenWithProgids"; ValueType: string; ValueName: "AhsAnnotate.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfopenwith
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent

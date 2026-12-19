@@ -78,16 +78,46 @@ public static class ViewGeometry
     }
 
     /// <summary>
-    /// Offset Y when a wheel-driven slide change lands: next slide flush
-    /// at its top, previous slide flush at its bottom; a page shorter
-    /// than the viewport stays centred.
+    /// Slide-changer continuity (portrait A4 at Fit Width is taller
+    /// than the viewport, so only part of a page is visible): a
+    /// sequential step lands flush where the visible part ended, with
+    /// no gap and nothing skipped or repeated.
+    /// - Next (+1): the new page's top edge is flush with the viewport
+    ///   top (offsetY = 0) — reading continues at its first line,
+    ///   exactly after the previous page's bottom.
+    /// - Previous (-1): the new page's bottom edge is flush with the
+    ///   viewport bottom (offsetY = viewportH - scaledH) — scrolling
+    ///   up continues into its last line.
+    /// - A page no taller than the viewport is centred either way.
+    /// Keeping the old offset instead (the old button behaviour) hid
+    /// the top of the next page / bottom of the previous one: a gap.
     /// </summary>
-    public static double PageEntryOffsetY(
+    public static double ContinuationOffsetY(
         double viewportH, double pageHPt, double scale, int direction)
     {
         double scaledH = pageHPt * scale;
         if (scaledH <= viewportH) return (viewportH - scaledH) / 2;
         return direction > 0 ? 0 : viewportH - scaledH;
+    }
+
+    /// <summary>Back-compat alias for <see cref="ContinuationOffsetY"/>.</summary>
+    public static double PageEntryOffsetY(
+        double viewportH, double pageHPt, double scale, int direction) =>
+        ContinuationOffsetY(viewportH, pageHPt, scale, direction);
+
+    /// <summary>
+    /// Entry direction for a slide-changer move (buttons, keys, wheel
+    /// edge, swipe, slider, thumbnails, go-to): an adjacent step is a
+    /// continuation (+1 next / -1 previous, flush as above); a jump
+    /// over pages lands at the chosen page's top (+1); staying put is
+    /// 0 (offset untouched).
+    /// </summary>
+    public static int EntryDirectionFor(int currentPage, int targetPage)
+    {
+        int diff = targetPage - currentPage;
+        if (diff == 0) return 0;
+        if (Math.Abs(diff) == 1) return Math.Sign(diff);
+        return 1;
     }
 
     /// <summary>

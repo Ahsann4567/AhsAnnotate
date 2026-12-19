@@ -98,16 +98,18 @@ public partial class MainWindow
     private void InitLibrary(string? initialFile)
     {
         LibraryList.ItemsSource = _library;
+        InitKeypad();
 
         // Library item context menu, built in code: an event handler inside
         // a Style Setter.Value (the old XAML) makes WPF throw
         // "Set connectionId threw an exception" every time item containers
         // are realized, stacking error dialogs when the panel is shown.
         _contextCloseItem = new MenuItem { Header = "Close file (stays in library)" };
-        _contextCloseItem.Click += (_, _) =>
+        _contextCloseItem.Click += async (_, _) =>
         {
-            if (_contextEntry != null && ReferenceEquals(_contextEntry, _activeEntry))
-                CloseCurrentFile();
+            if (_contextEntry != null &&
+                FindTabFor(_contextEntry.Path) is { } tab)
+                await CloseTabAsync(tab);
         };
         var menu = new ContextMenu();
         menu.Items.Add(_contextCloseItem);
@@ -273,6 +275,18 @@ public partial class MainWindow
         var pathList = (paths ?? Enumerable.Empty<string>())
             .Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (pathList.Count == 0) return;
+        // .ahsa projects open as tabs directly (never library entries:
+        // the embedded document + editable ink live in the project).
+        var projectPaths = pathList
+            .Where(p => ProjectFile.IsProjectPath(p) && File.Exists(p))
+            .ToList();
+        if (projectPaths.Count > 0)
+        {
+            pathList = pathList.Except(projectPaths).ToList();
+            foreach (string project in projectPaths)
+                await OpenProjectAsync(project);
+            if (pathList.Count == 0) return;
+        }
         var existing = _library.Select(e => e.Path).ToList();
         SetBusy(true, "Importing...");
         List<string> newFiles;
@@ -349,6 +363,14 @@ public partial class MainWindow
     {
         if (entry == null || string.IsNullOrWhiteSpace(entry.Path) || _closing) return;
         if (ReferenceEquals(entry, _activeEntry) && _doc != null) return;
+        // Already open in a tab: activate it (page/zoom/undo intact)
+        // instead of reloading the document.
+        if (FindTabFor(entry.Path) is { } openTab)
+        {
+            openTab.Entry = entry;
+            await ActivateTabAsync(openTab);
+            return;
+        }
         SaveCurrentSync(); // never lose the outgoing document's ink
 
         SetBusy(true, "Opening " + entry.Name + "...");
@@ -366,16 +388,23 @@ public partial class MainWindow
 
             bool firstVisit = !entry.Visited;
             entry.Visited = true;
-            _activeEntry = entry;
+            CaptureActiveTab(); // outgoing tab keeps its state
+            var tab = new DocumentTab
+            {
+                Doc = doc,
+                Pages = loaded.Pages,
+                Strokes = loaded.Strokes,
+                Page = Math.Clamp(entry.Page, 0,
+                                  Math.Max(0, loaded.Pages.Count - 1)),
+                Entry = entry,
+                SourceName = entry.Name,
+            };
+            _tabs.Add(tab);
+            _activeTab = tab;
             ClearRenderCache(); // cache belongs to the outgoing document
-            _doc = doc; // previous document's bytes are released here
-            _pages = loaded.Pages;
-            _strokes = loaded.Strokes;
-            _page = Math.Clamp(entry.Page, 0, Math.Max(0, _pages.Count - 1));
+            LoadTabFields(tab);
             entry.HasAnnotations = _strokes.Count > 0 ||
                 Models.PageSequence.IsModified(_pages, doc.PageCount);
-            _undo.Clear();
-            _redo.Clear();
             _thumbCts?.Cancel();
             _thumbsLoaded = false;
 
@@ -393,7 +422,9 @@ public partial class MainWindow
             BuildThumbnails();
             UpdatePageUi();
             UpdateUndoButtons();
+            UpdateDocButtons();
             SyncLibrarySelection();
+            RefreshTabBar();
 
             // Previous document stays displayed until this one's first
             // bitmap is ready, then swaps instantly — no white screen.
@@ -492,6 +523,22 @@ public partial class MainWindow
         if (entries.Count == 0) return;
         bool activeRemoved = _activeEntry != null && entries.Contains(_activeEntry);
         if (activeRemoved) SaveCurrentSync();
+        // Tabs of removed files close too (autosaved; files stay on disk).
+        foreach (var tab in _tabs
+                     .Where(t => t.Entry != null && entries.Contains(t.Entry) &&
+                                 !ReferenceEquals(t, _activeTab))
+                     .ToList())
+        {
+            AnnotationStore.Save(tab.Doc.SourcePath, tab.Strokes,
+                                 tab.Pages, tab.Doc.PageCount);
+            _tabs.Remove(tab);
+        }
+        if (activeRemoved && _activeTab != null &&
+            _activeTab.Entry != null && entries.Contains(_activeTab.Entry))
+        {
+            _tabs.Remove(_activeTab);
+            _activeTab = null;
+        }
         foreach (var entry in entries)
         {
             entry.IsChecked = false;
@@ -501,12 +548,18 @@ public partial class MainWindow
         UpdateLibraryHeader();
         SaveSession();
 
-        if (!activeRemoved) return;
+        if (!activeRemoved) { RefreshTabBar(); return; }
         _activeEntry = null;
         _page = 0;
         _doc = null;
         _pages = new List<Models.PageEntry>();
         _strokes = new List<Models.Stroke>();
+        if (_tabs.Count > 0)
+        {
+            // Other tabs remain: land on the nearest one.
+            await ActivateTabAsync(_tabs[^1]);
+            return;
+        }
         var next = _library.FirstOrDefault();
         if (next != null)
             await ActivateEntryAsync(next);
@@ -526,6 +579,13 @@ public partial class MainWindow
     private void CloseCurrentFile()
     {
         if (_doc == null) return;
+        if (_activeTab != null)
+        {
+            // Close = close the active tab (neighbour tab activates,
+            // or the start screen when it was the only one).
+            _ = CloseTabAsync(_activeTab);
+            return;
+        }
         if (_fullscreen) ToggleFullscreen(); // start screen is a windowed view
         SaveCurrentSync(); // ink is safe before the view goes away
         _autosaveTimer.Stop();
@@ -570,7 +630,9 @@ public partial class MainWindow
         _thumbs.Clear();
         if (ThumbsList != null) ThumbsList.ItemsSource = _thumbs;
         UpdatePageUi();
+        UpdateDocButtons();
         SyncLibrarySelection();
+        RefreshTabBar();
     }
 
     /// <summary>Library item context menu: close that file if it is open
@@ -586,7 +648,8 @@ public partial class MainWindow
             return;
         }
         if (_contextCloseItem != null)
-            _contextCloseItem.IsEnabled = ReferenceEquals(_contextEntry, _activeEntry);
+            _contextCloseItem.IsEnabled =
+                _contextEntry != null && FindTabFor(_contextEntry.Path) != null;
     }
 
     private static T? FindAncestor<T>(DependencyObject? node) where T : DependencyObject
@@ -715,45 +778,139 @@ public partial class MainWindow
     private void PageSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressSlider || _doc == null) return;
-        GoToPage((int)Math.Round(e.NewValue) - 1);
+        int target = (int)Math.Round(e.NewValue) - 1;
+        // Slide changer: a step continues flush (next top / prev
+        // bottom); a jump lands at the chosen page's top.
+        GoToPage(target, Models.ViewGeometry.EntryDirectionFor(_page, target));
     }
 
-    private void GoTo_Click(object sender, RoutedEventArgs e) => GoToFromBox(GoToBox.Text);
+    // In-app numeric keypad: tapping the thumbnail page-number box
+    // (or Go, or Ctrl+G) opens big touch keys inside the app, so
+    // fullscreen smartboard use never depends on the Windows touch
+    // keyboard appearing. Physical keyboard digits work too.
+    private string _keypadEntry = "";
+    private bool _keypadFresh = true;
 
-    private void GoToBox_KeyDown(object sender, KeyEventArgs e)
+    private void InitKeypad()
     {
-        if (e.Key == Key.Enter) { GoToFromBox(GoToBox.Text); e.Handled = true; }
+        if (KeypadPanel == null || KeypadPanel.Children.Count > 0) return;
+        foreach (string key in new[]
+                 { "1", "2", "3", "4", "5", "6", "7", "8", "9",
+                   "Clear", "0", "\u232b" })
+        {
+            var button = new Button
+            {
+                Style = (Style)Application.Current.Resources["LabelButton"],
+                Content = key,
+                FontSize = key.Length > 1 ? 14 : 22,
+                FontWeight = FontWeights.Bold,
+                MinHeight = 60,
+                Margin = new Thickness(3),
+                ToolTip = key switch
+                {
+                    "Clear" => "Clear the number",
+                    "\u232b" => "Backspace",
+                    _ => "Slide number digit " + key
+                }
+            };
+            string captured = key;
+            button.Click += (_, _) => KeypadPress(captured);
+            KeypadPanel.Children.Add(button);
+        }
     }
+
+    private void KeypadPress(string key)
+    {
+        switch (key)
+        {
+            case "Clear":
+                (_keypadEntry, _keypadFresh) = Models.KeypadLogic.PressClear();
+                break;
+            case "\u232b":
+                (_keypadEntry, _keypadFresh) =
+                    Models.KeypadLogic.PressBackspace(_keypadEntry, _keypadFresh);
+                break;
+            default:
+                if (key.Length == 1)
+                    (_keypadEntry, _keypadFresh) = Models.KeypadLogic.PressDigit(
+                        _keypadEntry, _keypadFresh, key[0]);
+                break;
+        }
+        UpdateKeypadDisplay();
+    }
+
+    private void UpdateKeypadDisplay()
+    {
+        if (GoToDisplay != null)
+            GoToDisplay.Text = _keypadEntry.Length > 0 ? _keypadEntry : "\u2013";
+        if (GoToBox != null)
+            GoToBox.Text = _keypadEntry;
+    }
+
+    /// <summary>Tapping the thumbnail page-number box opens the pad
+    /// (mouse, stylus and finger all promote to this press).</summary>
+    private void GoToBox_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        ShowGoToOverlay();
+        e.Handled = true; // never focus a text box / summon OS keyboard
+    }
+
+    private void GoToBox_PreviewTouchDown(object sender, TouchEventArgs e)
+    {
+        ShowGoToOverlay();
+        e.Handled = true; // finger tap: in-app pad, no OS keyboard
+    }
+
+    private void GoTo_Click(object sender, RoutedEventArgs e) => ShowGoToOverlay();
 
     private void GoToBig_Click(object sender, RoutedEventArgs e)
     {
-        GoToFromBox(GoToBigBox.Text);
-        GoToOverlay.Visibility = Visibility.Collapsed;
+        if (Models.KeypadLogic.TargetPage(_keypadEntry, LivePageCount) is { } target)
+        {
+            GoToOverlay.Visibility = Visibility.Collapsed;
+            GoToPage(target, Models.ViewGeometry.EntryDirectionFor(_page, target));
+        }
+        // Empty entry: pad stays open, nothing to go to yet.
     }
 
-    private void GoToBigBox_KeyDown(object sender, KeyEventArgs e)
+    private void GoToCancel_Click(object sender, RoutedEventArgs e)
     {
-        if (e.Key == Key.Enter) { GoToBig_Click(sender, e); e.Handled = true; }
-        else if (e.Key == Key.Escape) { GoToOverlay.Visibility = Visibility.Collapsed; e.Handled = true; }
-    }
-
-    private void GoToCancel_Click(object sender, RoutedEventArgs e) =>
         GoToOverlay.Visibility = Visibility.Collapsed;
+        if (GoToBox != null) GoToBox.Text = (_page + 1).ToString();
+    }
 
     private void ShowGoToOverlay()
     {
         if (_doc == null) return;
-        GoToLabel.Text = $"Go to slide (1–{LivePageCount})";
-        GoToBigBox.Text = (_page + 1).ToString();
+        InitKeypad();
+        GoToLabel.Text = $"Go to slide (1\u2013{LivePageCount})";
+        _keypadEntry = (_page + 1).ToString();
+        _keypadFresh = true; // first digit replaces the current number
+        UpdateKeypadDisplay();
         GoToOverlay.Visibility = Visibility.Visible;
-        GoToBigBox.Focus();
-        GoToBigBox.SelectAll();
     }
 
-    private void GoToFromBox(string text)
+    /// <summary>Physical-keyboard entry while the pad is open
+    /// (digits, backspace, Enter = Go, Escape = close). Returns true
+    /// when the key was consumed. Called from Window_PreviewKeyDown.</summary>
+    private bool KeypadKeyDown(Key key)
     {
-        if (_doc == null) return;
-        if (int.TryParse(text.Trim(), out int page))
-            GoToPage(page - 1);
+        if (GoToOverlay?.Visibility != Visibility.Visible) return false;
+        char? digit = key switch
+        {
+            >= Key.D0 and <= Key.D9 => (char)('0' + (key - Key.D0)),
+            >= Key.NumPad0 and <= Key.NumPad9 => (char)('0' + (key - Key.NumPad0)),
+            _ => null
+        };
+        if (digit is { } d) { KeypadPress(d.ToString()); return true; }
+        switch (key)
+        {
+            case Key.Back: KeypadPress("\u232b"); return true;
+            case Key.Delete: KeypadPress("Clear"); return true;
+            case Key.Enter: GoToBig_Click(this, new RoutedEventArgs()); return true;
+            case Key.Escape: GoToCancel_Click(this, new RoutedEventArgs()); return true;
+            default: return false;
+        }
     }
+
 }

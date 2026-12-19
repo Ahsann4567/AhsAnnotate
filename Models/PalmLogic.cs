@@ -106,6 +106,7 @@ public sealed class PalmGestureMachine
 
     private double _lastCx, _lastCy, _travel;
     private bool _hasCentroid;
+    private int _lastContactCount;
 
     /// <summary>Feed the current touch state. Returns the new phase.
     /// <paramref name="stylusWriting"/> = stylus is actively laying ink
@@ -155,11 +156,17 @@ public sealed class PalmGestureMachine
         }
         Phase = PalmPhase.Candidate;
 
-        if (_hasCentroid)
+        // A contact landing/lifting jumps the centroid by itself;
+        // that jump is not a rub. Only movement at a steady contact
+        // count counts toward the rub travel (so writing with one
+        // finger, then putting a second finger down, does not erase
+        // until the hand actually rubs).
+        if (_hasCentroid && contactCount == _lastContactCount)
         {
             double dx = centroidX - _lastCx, dy = centroidY - _lastCy;
             _travel += Math.Sqrt(dx * dx + dy * dy);
         }
+        _lastContactCount = contactCount;
         _lastCx = centroidX; _lastCy = centroidY; _hasCentroid = true;
 
         bool immediate = contactCount >= PalmLogic.PalmContactCount

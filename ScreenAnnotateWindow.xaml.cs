@@ -19,13 +19,30 @@ namespace AhsAnnotate;
 /// survives minimize-to-bubble until cleared. Esc returns to the bubble;
 /// ✕ returns to the AhsAnnotate main window (document untouched).
 /// </summary>
+/// <summary>Annotated screenshot ready to insert as a slide: PNG
+/// bytes for storage plus the captured bitmap itself, so the new
+/// page displays instantly with no decode/render wait.</summary>
+public sealed record ScreenshotInsert(
+    byte[] PngBytes, int PixelWidth, int PixelHeight,
+    BitmapSource Bitmap);
+
 public partial class ScreenAnnotateWindow : Window
 {
     public event Action? MinimizeToBubbleRequested;
     public event Action? CloseToAppRequested;
-    /// <summary>Annotated screenshot PNG -> insert as page after the
+    /// <summary>Annotated screenshot -> insert as page after the
     /// current slide. False when no document is open.</summary>
-    public event Func<byte[], bool>? AddToSlidesRequested;
+    public event Func<ScreenshotInsert, bool>? AddToSlidesRequested;
+
+    /// <summary>Toolbar back to its own position: flush bottom-centre,
+    /// exactly like the main window toolbar (grip drag is session-only).</summary>
+    public void ResetToolbarPosition()
+    {
+        OverlayToolbar.HorizontalAlignment = HorizontalAlignment.Center;
+        OverlayToolbar.VerticalAlignment = VerticalAlignment.Bottom;
+        OverlayToolbar.Margin = new Thickness(0);
+        SetActive(OvScreenBtn, true); // Screen toggle visibly on
+    }
 
     private enum OvTool { Pen, Highlighter, Eraser, Laser }
 
@@ -44,6 +61,7 @@ public partial class ScreenAnnotateWindow : Window
     private readonly Stack<(List<Stroke> Added, List<Stroke> Removed)> _undo = new();
 
     private bool _drawing;
+    private bool _touchDrawing;
     private bool _erasing;
     private List<Stroke> _eraseSession = new();
     private bool _stylusDown;
@@ -95,6 +113,7 @@ public partial class ScreenAnnotateWindow : Window
         Ink.StylusDown += (_, e) =>
         {
             _stylusDown = true;
+            CancelTouchStroke(); // stylus wins over finger ink
             if (_palmActive) EndPalm();
             BeginInput(e.GetPosition(Ink), PressureOf(e));
             Ink.CaptureStylus();
@@ -288,6 +307,8 @@ public partial class ScreenAnnotateWindow : Window
     private void OvHighlighter_Click(object sender, RoutedEventArgs e) => SelectTool(OvTool.Highlighter);
     private void OvEraser_Click(object sender, RoutedEventArgs e) => SelectTool(OvTool.Eraser);
     private void OvLaser_Click(object sender, RoutedEventArgs e) => SelectTool(OvTool.Laser);
+    private void OvScreen_Click(object sender, RoutedEventArgs e) =>
+        CloseToAppRequested?.Invoke(); // Screen toggle off: return as-was
     private void OvBubble_Click(object sender, RoutedEventArgs e) => MinimizeToBubbleRequested?.Invoke();
     private void OvClose_Click(object sender, RoutedEventArgs e) => CloseToAppRequested?.Invoke();
 
@@ -339,7 +360,7 @@ public partial class ScreenAnnotateWindow : Window
                 Ink.Current = new Stroke
                 {
                     Color = _tool == OvTool.Highlighter ? _highlighterColor : _color,
-                    Width = _tool == OvTool.Highlighter ? _thickness * 4 : _thickness,
+                    Width = (_tool == OvTool.Highlighter ? _thickness * 4 : _thickness) * 1.25,
                     Opacity = _tool == OvTool.Highlighter ? 0.45 : 1.0,
                     PressureSensitive = _tool == OvTool.Pen,
                     Points = new List<InkPoint> { new(pos.X, pos.Y, pressure) },
@@ -364,7 +385,12 @@ public partial class ScreenAnnotateWindow : Window
             var last = Ink.Current.Points[^1];
             double dx = pos.X - last.X, dy = pos.Y - last.Y;
             if (dx * dx + dy * dy < 0.8) return;
-            Ink.Current.Points.Add(new InkPoint(pos.X, pos.Y, pressure));
+            // Filter jitter, subdivide fast gaps (touch reports few
+            // samples): smooth curve, no faceting, no lag.
+            var filtered = InkSmoothing.FilterPoint(
+                last, new InkPoint(pos.X, pos.Y, pressure));
+            foreach (var pt in InkDynamics.Subdivide(last, filtered, 3.0))
+                Ink.Current.Points.Add(pt);
             Ink.InvalidateVisual();
         }
         else if (_erasing)
@@ -427,9 +453,15 @@ public partial class ScreenAnnotateWindow : Window
         _touches[e.TouchDevice.Id] = (tp.Position, size);
         e.Handled = true; // no mouse promotion: we handle touch ourselves
 
+        if (_touchDrawing && _touches.Count > 1) CancelTouchStroke();
         if (TryBeginPalm()) return;
         if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming
-        if (_touches.Count == 1 && !_stylusDown) BeginInput(tp.Position, 0.5);
+        if (_touches.Count == 1 && !_stylusDown)
+        {
+            _touchDrawing = true;
+            BeginInput(tp.Position,
+                       InkDynamics.FingerPressure(size));
+        }
     }
 
     private void OnTouchMove(object? sender, TouchEventArgs e)
@@ -443,7 +475,8 @@ public partial class ScreenAnnotateWindow : Window
         if (_palmActive) { MovePalm(); return; }
         if (TryBeginPalm()) return;
         if (_palm.IsCandidate || _touches.Count > 1) return;
-        if (_touches.Count == 1 && !_stylusDown) MoveInput(tp.Position, 0.5);
+        if (_touches.Count == 1 && !_stylusDown)
+            MoveInput(tp.Position, InkDynamics.FingerPressure(size));
     }
 
     private void OnTouchUp(object? sender, TouchEventArgs e)
@@ -456,7 +489,7 @@ public partial class ScreenAnnotateWindow : Window
             else MovePalm();
             return;
         }
-        if (_touches.Count == 0) { _palm.Lift(); EndInput(); }
+        if (_touches.Count == 0) { _palm.Lift(); _touchDrawing = false; EndInput(); }
     }
 
     /// <summary>Pen selected + 2-finger/hand rub = eraser; lift = pen.</summary>
@@ -472,6 +505,25 @@ public partial class ScreenAnnotateWindow : Window
         if (phase != PalmPhase.Erasing) return false;
         BeginPalm();
         return true;
+    }
+
+    /// <summary>Second contact landed while finger-writing: discard
+    /// the partial stroke so the rub never commits stray ink.</summary>
+    private void CancelTouchStroke()
+    {
+        _touchDrawing = false;
+        if (Ink.Current != null)
+        {
+            Ink.Current = null;
+            _drawing = false;
+            Ink.InvalidateVisual();
+        }
+        if (_erasing)
+        {
+            PushUndo(new List<Stroke>(), _eraseSession);
+            _eraseSession = new List<Stroke>();
+            _erasing = false;
+        }
     }
 
     private void BeginPalm()
@@ -570,9 +622,22 @@ public partial class ScreenAnnotateWindow : Window
         bool wasVisible = IsVisible;
         try
         {
-            byte[] png = await CaptureCompositePngAsync();
+            ShowStatus(addToSlides ? "Adding to slides…" : "Saving screenshot…");
+            // Capture + composite (overlay hidden for one DWM frame),
+            // then the overlay is back immediately; the expensive PNG
+            // encode runs off the UI thread so nothing freezes.
+            var (bitmap, pxW, pxH) = await CaptureCompositeBitmapAsync();
+            byte[] png = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream();
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                encoder.Save(ms);
+                return ms.ToArray();
+            });
 
-            if (addToSlides && AddToSlidesRequested?.Invoke(png) == true)
+            if (addToSlides && AddToSlidesRequested?.Invoke(
+                    new ScreenshotInsert(png, pxW, pxH, bitmap)) == true)
             {
                 ShowStatus("Added to slides — new page after the current one");
                 return;
@@ -610,7 +675,8 @@ public partial class ScreenAnnotateWindow : Window
         }
     }
 
-    private async Task<byte[]> CaptureCompositePngAsync()
+    private async Task<(BitmapSource Bitmap, int PxW, int PxH)>
+        CaptureCompositeBitmapAsync()
     {
         var dpi = VisualTreeHelper.GetDpi(this);
         double dipW = ActualWidth, dipH = ActualHeight;
@@ -622,73 +688,36 @@ public partial class ScreenAnnotateWindow : Window
 
         // Hide the whole overlay (toolbar, status, ink) so the desktop
         // capture is clean; ink is composited back manually below.
+        // DwmFlush waits for the compositor to present a frame without
+        // us (~one frame) instead of a fixed 180 ms sleep.
         Hide();
         try
         {
-            await Task.Delay(180); // let DWM recompose without us
+            await Task.Run(() =>
+            {
+                try { DwmFlush(); }
+                catch { Thread.Sleep(60); } // DWM unavailable: brief wait
+            });
             var desktop = CaptureDesktop(x, y, w, h);
 
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
                 dc.DrawImage(desktop, new Rect(0, 0, dipW, dipH));
-                foreach (var stroke in strokes) DrawInkStroke(dc, stroke);
+                foreach (var stroke in strokes)
+                    ExportService.DrawStrokeWpf(dc, stroke, 1.0);
             }
             var target = new RenderTargetBitmap(w, h,
                 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
             target.Render(visual);
             target.Freeze();
-
-            using var ms = new MemoryStream();
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(target));
-            encoder.Save(ms);
-            return ms.ToArray();
+            return (target, w, h);
         }
         finally
         {
             Show();
             Activate();
             Focus();
-        }
-    }
-
-    /// <summary>Same segment/pressure rendering as ScreenInkCanvas, so
-    /// the saved shot matches what the teacher saw on screen.</summary>
-    private static void DrawInkStroke(DrawingContext dc, Stroke stroke)
-    {
-        var pts = stroke.Points;
-        if (pts.Count == 0) return;
-        Color color;
-        try { color = (Color)ColorConverter.ConvertFromString(stroke.Color); }
-        catch { color = Colors.Red; }
-        var brush = new SolidColorBrush(color)
-        {
-            Opacity = Math.Clamp(stroke.EffectiveOpacity, 0.05, 1)
-        };
-        brush.Freeze();
-        static double WidthScale(double pressure) =>
-            0.45 + Math.Clamp(pressure, 0, 1) * 1.1;
-
-        if (pts.Count == 1)
-        {
-            double r = Math.Max(1.2, stroke.Width * WidthScale(pts[0].P) / 2);
-            dc.DrawEllipse(brush, null, new Point(pts[0].X, pts[0].Y), r, r);
-            return;
-        }
-        for (int i = 1; i < pts.Count; i++)
-        {
-            double width = Math.Max(0.8,
-                stroke.Width * WidthScale((pts[i - 1].P + pts[i].P) / 2));
-            var pen = new Pen(brush, width)
-            {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round,
-                LineJoin = PenLineJoin.Round,
-            };
-            pen.Freeze();
-            dc.DrawLine(pen, new Point(pts[i - 1].X, pts[i - 1].Y),
-                        new Point(pts[i].X, pts[i].Y));
         }
     }
 
@@ -750,6 +779,7 @@ public partial class ScreenAnnotateWindow : Window
     private const int SRCCOPY = 0x00CC0020;
     private const int CAPTUREBLT = 0x40000000;
 
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hDC);

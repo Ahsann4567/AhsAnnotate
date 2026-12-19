@@ -45,8 +45,14 @@ both sides. AhsAnnotate breaks that limitation:
   **☑ Select** checks many PDFs (tap, `Ctrl`+click, `Shift` range) and
   **Remove** takes them all out of the library together — files on disk
   and their annotations are untouched.
-  Only the active document is held in memory — the rest are path-only
-  sessions, so 500 files cost almost no RAM. Switching autosaves first.
+  Library files are path-only sessions, so 500 files cost almost no
+  RAM. Switching autosaves first.
+- **Document tabs**: opening a document adds a tab (opening it again
+  activates its tab); the tab bar shows in windowed mode with
+  **＋ Open** for another document, ✕ / middle-click closes a tab,
+  `Ctrl+Tab` cycles. Each tab keeps its own page, zoom/position,
+  undo history and autosave, and annotates/exports separately.
+  Fullscreen shows only the active tab; exit fullscreen to switch.
 - **Export all annotated**: pick an output folder and every annotated file
   is exported as `<name>-annotated.pdf`, one at a time (load → export →
   release), with progress, cancel, and an exported/skipped/failed summary.
@@ -66,30 +72,45 @@ both sides. AhsAnnotate breaks that limitation:
   up/down, never left/right) → **Locked** (page fixed). Fullscreen defaults
   to Vertical only, so a hand/touch drag slides the page smoothly up and
   down while it stays horizontally centred exactly as positioned.
-  One-finger touch pans with inertia and never draws; stylus still draws.
+  One finger follows the selected tool: **pen/highlighter/eraser +
+  finger writes** (passive/silicone stylus too), **Pointer + finger
+  pans/swipes slides**. A resting palm while the stylus writes never
+  inks, pans or erases.
 - Floating bottom-centre **toolbar** (draggable): pointer, pen, highlighter,
   eraser, **select**, **shapes**, 5 ink colours, 3 pen thicknesses,
   undo/redo, zoom, page previous/next, slide count, movement lock,
   fullscreen toggle.
-- **Select tool** (`S`): drag a box around annotations, drag inside to move
+- **Select tool** (`S`) and **Lasso tool** (`Q`): drag a box, or draw a
+  freeform loop, around annotations; drag inside to move
   them, drag the corner handle to resize, `Delete` removes them — ideal
   with the page Locked, so the background stays fixed while only the ink
   moves. A touch **Duplicate** bar appears for the selection
   (`Ctrl+C`/`Ctrl+V`/`Ctrl+D` too). Undo/redo cover move/resize/delete.
 - **Note-style pen options** (click the pen again): Fountain, Brush, Pencil
   and Marker pen types, thickness slider, 10-colour palette. Stylus pressure
-  is supported for fountain/brush/pencil.
-- **Shapes for maths/geometry** (`T`, Note 3 inspired): straight line,
-  arrow, rectangle, ellipse, circle (centre + radius), triangle, right
-  triangle, and coordinate axes. Drag to draw with live preview;
+  is supported for fountain/brush/pencil. The **Brush** pen has real
+  brush feel: width and opacity follow pressure and speed, both ends
+  taper to a point (also for finger/mouse ink), exported exactly as
+  drawn. Writing is incremental — each sample appends one ink slice,
+  never a full redraw — so fast writing stays smooth with no lag.
+- **Shapes for maths/geometry** (`T`, Note intelligent-identification
+  style): thickness slider with preview, shape grid (circle, ellipse,
+  rectangle, right triangle, trapezoid, triangle, square, polyline,
+  dotted line, curve, arrow, line, axes), front-colour grid with
+  eyedropper, and the geometry instruments below. With **intelligent
+  identification** on, draw a rough circle/ellipse/rectangle/square/
+  triangle/line/arrow freehand and it snaps to the perfect shape
+  (unrecognised ink stays freehand); turn it off to drag shapes out.
   `Shift` constrains to square/circle/45°. Shapes are stored in page
   coordinates and exported as vectors.
 - **Add page / delete page**: one click on **＋ Page** (top bar, toolbar,
   `Ctrl+Shift+N`, or thumbnail right-click) inserts a blank page right
-  after the current one — same size, background colour auto-detected from
-  the slide (white, black or custom) — ready to write on. The 🎨 colour
+  after the current one — same size, background colour sampled exactly
+  from the slide's edge pixels (same hex code, no visible difference) —
+  ready to write on. The 🎨 colour
   swatch beside the trash icon (or the panel **Colour** button) opens a
-  palette + wheel: an added blank page recolours at once, and the picked
+  palette + wheel + exact hex code + eyedropper (tap any part of the
+  slide to use its colour): an added blank page recolours at once, and the picked
   colour becomes the sticky default for every new page until changed
   (this session only — a fresh start matches the slide colour again;
   original slides are never recoloured).
@@ -147,14 +168,22 @@ both sides. AhsAnnotate breaks that limitation:
 - Keyboard shortcuts: `V` pointer, `P` pen, `H` highlighter, `E` eraser,
   `S` select, `T` shapes, `L` laser, `K` movement lock, `Delete` delete
   selection, `Ctrl+Z` / `Ctrl+Y` undo/redo, `PageUp`/`PageDown` and
-  `←`/`→` pages, `Ctrl+G` go to slide, `Ctrl+L` library, `Ctrl+Shift+N` add page, `Ctrl+Delete` delete page, `Ctrl+C`/`Ctrl+V`/`Ctrl+D` copy/paste/duplicate selection, `+`/`−` zoom,
+  `←`/`→` pages, `Ctrl+G` go to slide (in-app numeric keypad — tap the slide-number box in the thumbnail panel; no Windows touch keyboard needed), `Q` lasso, `Ctrl+L` library, `Ctrl+Shift+N` add page, `Ctrl+Delete` delete page, `Ctrl+C`/`Ctrl+V`/`Ctrl+D` copy/paste/duplicate selection, `+`/`−` zoom,
   `F11` fullscreen (covers the whole monitor, taskbar included),
-  `Esc` exit/close, `Ctrl+O` open, `Ctrl+W` close file (back to start,
-  file stays in the library).
+  `Esc` exit/close, `Ctrl+O` open, `Ctrl+W` close tab/file (file
+  stays in the library), `Ctrl+Tab` switch tab, `Ctrl+S` save
+  project, `Ctrl+Shift+S` save project as.
+- **Editable project file (.ahsa)**: **Project** button (top bar) or
+  `Ctrl+S` saves the document *and* its annotations together — embedded
+  PDF/image, page sequence, ink and page images in one file. Open it
+  on another PC (Open dialog, drag-and-drop, double-click after
+  Open-with registration, or the start-screen button) and every
+  annotation is re-editable; export works as usual. Unsaved edits are
+  still autosaved and recovered on reopen.
 - **Desktop shortcut + Open with**: first run offers a Desktop shortcut;
   the top-bar **Shortcut** button creates/repairs it anytime and adds
-  AhsAnnotate to the PDF right-click "Open with" menu (per-user only,
-  your default PDF app is untouched).
+  AhsAnnotate to the PDF and .ahsa right-click "Open with" menus
+  (per-user only, your default PDF app is untouched).
 - **Close file** (← Close button or `Ctrl+W`): autosaves and returns to
   the start screen without quitting; the file stays in the library.
 - **About** (top bar / start screen): who made AhsAnnotate and why,
@@ -163,22 +192,24 @@ both sides. AhsAnnotate breaks that limitation:
   and it collapses into a small round pen bubble on the left side — drag
   the bubble anywhere by hand, tap it to bring the full toolbar back.
   Dragging the six dots still moves the whole toolbar.
-- **Screen annotate bubble**: the **Screen** button in the bottom
-  toolbar or top bar (or radial
-  menu) shrinks AhsAnnotate to a small round floating bubble so you can
-  use a browser or any app behind it. Tap the bubble to draw over
-  whatever is on screen — pen, highlighter, eraser, laser, palm erase,
-  undo, clear, a screenshot-with-ink button (saved to
-  `Pictures\AhsAnnotate`), and a **＋ Slide** button that inserts the
-  annotated screenshot as a new page after the current slide
-  (annotatable and exported with the document). `Esc` or the ● button returns to the bubble
-  with ink preserved; ✕ returns to AhsAnnotate with your document
-  untouched. The overlay covers the monitor the bubble is on.
-- **Palm erase (board duster)**: rub the smartboard with your whole
-  hand / five fingers and ink erases like a duster, with a soft circle
-  showing the duster area. One finger still pans, the stylus always
-  writes (palm erase never triggers while the stylus is down), and the
-  whole rub is one undo (`Ctrl+Z`).
+- **Screen annotate**: the **Screen** button in the bottom toolbar
+  or top bar (or radial menu) goes straight to drawing over whatever
+  app/browser is behind, with the bottom toolbar in its own flush
+  bottom-centre position and the **Screen** toggle visible in it —
+  click Screen again to return exactly where you were, fullscreen,
+  page, zoom and toolbar restored. Pen, highlighter, eraser, laser,
+  palm erase, undo, clear, a screenshot-with-ink button (saved to
+  `Pictures\AhsAnnotate`), and a fast **＋ Slide** button that
+  inserts the annotated screenshot as a new page after the current
+  slide (annotatable and exported with the document). `Esc` or the
+  ● button shrinks to a small floating bubble (ink preserved) so
+  you can use the app behind; tap the bubble to draw again.
+- **Palm erase (board duster)**: rub the smartboard with two fingers
+  or your whole hand and ink erases like a duster, with a soft circle
+  showing the duster area; lifting the hand returns to the pen by
+  itself. The stylus always wins (palm erase never triggers while it
+  writes, and a resting palm is inert), and the whole rub is one
+  undo (`Ctrl+Z`).
 - **Real-time clock**: current Windows time top-right, 12-hour with
   seconds, plain thin digits only — no background, no outline; the
   colour adapts to the slide behind it (white on dark, near-black on

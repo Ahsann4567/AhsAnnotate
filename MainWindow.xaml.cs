@@ -28,8 +28,9 @@ public partial class MainWindow : Window
     private PageEntry? CurrentEntry =>
         _page >= 0 && _page < _pages.Count ? _pages[_page] : null;
     private int LivePageCount => _pages.Count;
-    private readonly Stack<UndoEntry> _undo = new();
-    private readonly Stack<UndoEntry> _redo = new();
+    // Mirrors of the active tab's stacks (see MainWindow.Tabs.cs).
+    private Stack<UndoEntry> _undo = new();
+    private Stack<UndoEntry> _redo = new();
 
     private ViewMode _mode = ViewMode.FitWidth;
     private bool _applyingFit;
@@ -87,6 +88,7 @@ public partial class MainWindow : Window
     private void EnsureNamedElements()
     {
         PenPop ??= FindName("PenPop") as Border;
+        HighlighterPop ??= FindName("HighlighterPop") as Border;
         EraserPop ??= FindName("EraserPop") as Border;
         ShapesPop ??= FindName("ShapesPop") as Border;
         RadialCanvas ??= FindName("RadialCanvas") as System.Windows.Controls.Canvas;
@@ -99,8 +101,19 @@ public partial class MainWindow : Window
         HighlighterBtn ??= FindName("HighlighterBtn") as Button;
         EraserBtn ??= FindName("EraserBtn") as Button;
         SelectBtn ??= FindName("SelectBtn") as Button;
+        LassoBtn ??= FindName("LassoBtn") as Button;
         ShapesBtn ??= FindName("ShapesBtn") as Button;
-        LaserBtn ??= FindName("LaserBtn") as Button;
+        ShapeSlotPanel ??= FindName("ShapeSlotPanel") as System.Windows.Controls.Primitives.UniformGrid;
+        ShapeThickSlider ??= FindName("ShapeThickSlider") as Slider;
+        ShapePreviewDot ??= FindName("ShapePreviewDot") as System.Windows.Shapes.Ellipse;
+        ShapeThickValue ??= FindName("ShapeThickValue") as TextBlock;
+        IntelligentToggleBtn ??= FindName("IntelligentToggleBtn") as Button;
+        IntelligentToggleText ??= FindName("IntelligentToggleText") as TextBlock;
+        ShapeHintText ??= FindName("ShapeHintText") as TextBlock;
+        KeypadPanel ??= FindName("KeypadPanel") as System.Windows.Controls.Primitives.UniformGrid;
+        GoToDisplay ??= FindName("GoToDisplay") as TextBlock;
+        GoToLabel ??= FindName("GoToLabel") as TextBlock;
+        GoToBox ??= FindName("GoToBox") as TextBox;
         RulerBtn ??= FindName("RulerBtn") as Button;
         ProtractorBtn ??= FindName("ProtractorBtn") as Button;
         LockBtn ??= FindName("LockBtn") as Button;
@@ -113,11 +126,18 @@ public partial class MainWindow : Window
         RedoBtn ??= FindName("RedoBtn") as Button;
         ZoomLabel ??= FindName("ZoomLabel") as TextBlock;
         ColorPanel ??= FindName("ColorPanel") as StackPanel;
-        PopColorPanel ??= FindName("PopColorPanel") as WrapPanel;
         PenTypePanel ??= FindName("PenTypePanel") as System.Windows.Controls.Primitives.UniformGrid;
+        HlTrayPanel ??= FindName("HlTrayPanel") as System.Windows.Controls.Primitives.UniformGrid;
+        PenSlotPanel ??= FindName("PenSlotPanel") as System.Windows.Controls.Primitives.UniformGrid;
+        HlSlotPanel ??= FindName("HlSlotPanel") as System.Windows.Controls.Primitives.UniformGrid;
+        PenThickSlider ??= FindName("PenThickSlider") as Slider;
+        HlThickSlider ??= FindName("HlThickSlider") as Slider;
+        PenPreviewDot ??= FindName("PenPreviewDot") as System.Windows.Shapes.Ellipse;
+        HlPreviewDot ??= FindName("HlPreviewDot") as System.Windows.Shapes.Ellipse;
+        PenThickValue ??= FindName("PenThickValue") as TextBlock;
+        HlThickValue ??= FindName("HlThickValue") as TextBlock;
         ShapePanel ??= FindName("ShapePanel") as System.Windows.Controls.Primitives.UniformGrid;
         ThicknessPanel ??= FindName("ThicknessPanel") as StackPanel;
-        PenThicknessPanel ??= FindName("PenThicknessPanel") as StackPanel;
         ThumbsPanel ??= FindName("ThumbsPanel") as Border;
         LibraryPanel ??= FindName("LibraryPanel") as Border;
         GoToOverlay ??= FindName("GoToOverlay") as Border;
@@ -134,12 +154,17 @@ public partial class MainWindow : Window
         SetSquare60Btn ??= FindName("SetSquare60Btn") as Button;
         DrafterBtn ??= FindName("DrafterBtn") as Button;
         ColorWheelControl ??= FindName("ColorWheelControl") as Controls.ColorWheel;
+        HlColorWheelControl ??= FindName("HlColorWheelControl") as Controls.ColorWheel;
         BrightnessSlider ??= FindName("BrightnessSlider") as Slider;
+        HlBrightnessSlider ??= FindName("HlBrightnessSlider") as Slider;
         HexBox ??= FindName("HexBox") as TextBox;
+        HlHexBox ??= FindName("HlHexBox") as TextBox;
         RecentPanel ??= FindName("RecentPanel") as WrapPanel;
+        HlRecentPanel ??= FindName("HlRecentPanel") as WrapPanel;
         RecentLabel ??= FindName("RecentLabel") as TextBlock;
-        PenPopTitle ??= FindName("PenPopTitle") as TextBlock;
+        HlRecentLabel ??= FindName("HlRecentLabel") as TextBlock;
         CurrentColorPreview ??= FindName("CurrentColorPreview") as Border;
+        HlCurrentColorPreview ??= FindName("HlCurrentColorPreview") as Border;
         AboutOverlay ??= FindName("AboutOverlay") as Border;
         AboutVersionText ??= FindName("AboutVersionText") as TextBlock;
         ThumbSelectBtn ??= FindName("ThumbSelectBtn") as Button;
@@ -156,6 +181,8 @@ public partial class MainWindow : Window
         PageColourWheel ??= FindName("PageColourWheel") as Controls.ColorWheel;
         PageBrightnessSlider ??= FindName("PageBrightnessSlider") as Slider;
         PageColourHint ??= FindName("PageColourHint") as TextBlock;
+        PageColourPreview ??= FindName("PageColourPreview") as Border;
+        PageColourHexBox ??= FindName("PageColourHexBox") as TextBox;
         SelectionBar ??= FindName("SelectionBar") as Border;
         ToolbarPill ??= FindName("ToolbarPill") as Border;
         ClockText ??= FindName("ClockText") as OutlinedText;
@@ -168,6 +195,10 @@ public partial class MainWindow : Window
         FileChipBorder ??= FindName("FileChipBorder") as Border;
         OpenBtn ??= FindName("OpenBtn") as Button;
         OpenBtnText ??= FindName("OpenBtnText") as TextBlock;
+        TabBar ??= FindName("TabBar") as Border;
+        TabBarContent ??= FindName("TabBarContent") as DockPanel;
+        TabStrip ??= FindName("TabStrip") as StackPanel;
+        SaveProjectBtn ??= FindName("SaveProjectBtn") as Button;
     }
 
     public MainWindow(string? initialFile)
@@ -275,9 +306,9 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Open PDFs or images (select many)",
+            Title = "Open PDFs, images or projects (select many)",
             Multiselect = true,
-            Filter = "PDF and images|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF files|*.pdf|Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|All files|*.*"
+            Filter = "PDF, images and projects|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ahsa|PDF files|*.pdf|Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|AhsAnnotate project|*.ahsa|All files|*.*"
         };
         if (dialog.ShowDialog(this) == true && dialog.FileNames.Length > 0)
             await AddPathsAsync(dialog.FileNames, recursiveFolders: false, activate: true);
@@ -290,6 +321,12 @@ public partial class MainWindow : Window
 
     private void RefreshCanvasStrokes() => Canvas.SetStrokes(CurrentPageStrokes());
 
+    /// <summary>Slide changer move. entryDirection is the landing:
+    /// +1 flush at the new page's top, -1 flush at its bottom
+    /// (sequential continuation, no gap — see
+    /// ViewGeometry.ContinuationOffsetY), 0 keep the current offset
+    /// (internal moves like add-page). Applied at bitmap swap so the
+    /// old slide never jumps while the new one loads.</summary>
     private void GoToPage(int page, int entryDirection = 0)
     {
         if (_doc == null || LivePageCount == 0) return;
@@ -299,8 +336,9 @@ public partial class MainWindow : Window
         _page = page;
         _pendingEntryDirection = entryDirection;
         if (_activeEntry != null) _activeEntry.Page = page;
-        // Zoom and position stay exactly as the user left them. The old
-        // slide (bitmap + its ink) stays on screen until the new bitmap
+        // Zoom stays exactly as the user left it; position only moves
+        // by the entry landing above. The old slide (bitmap + ink)
+        // stays on screen until the new bitmap
         // is ready, then they swap instantly — no white, no effect.
         if (!ReferenceEquals(_displayedDoc, _doc) ||
             _displayedPageId != CurrentEntry?.Id)
@@ -314,6 +352,8 @@ public partial class MainWindow : Window
     {
         if (CountBtn == null || PageSlider == null || ThumbsList == null) return;
         CountBtn.Content = _doc == null ? "– / –" : $"{_page + 1} / {LivePageCount}";
+        if (GoToBox != null && GoToOverlay?.Visibility != Visibility.Visible)
+            GoToBox.Text = _doc == null ? "" : (_page + 1).ToString();
         _suppressSlider = true;
         PageSlider.Maximum = Math.Max(1, LivePageCount);
         PageSlider.Value = _page + 1;
@@ -328,8 +368,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PrevPage_Click(object sender, RoutedEventArgs e) => GoToPage(_page - 1);
-    private void NextPage_Click(object sender, RoutedEventArgs e) => GoToPage(_page + 1);
+    private void PrevPage_Click(object sender, RoutedEventArgs e) => GoToPage(_page - 1, -1);
+    private void NextPage_Click(object sender, RoutedEventArgs e) => GoToPage(_page + 1, 1);
 
     private void Count_Click(object sender, RoutedEventArgs e)
     {
@@ -348,7 +388,8 @@ public partial class MainWindow : Window
             (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
             return;
         if (ThumbsList.SelectedIndex >= 0)
-            GoToPage(ThumbsList.SelectedIndex);
+            GoToPage(ThumbsList.SelectedIndex,
+                     ViewGeometry.EntryDirectionFor(_page, ThumbsList.SelectedIndex));
     }
 
     // ----- Rendering -----
@@ -463,6 +504,16 @@ public partial class MainWindow : Window
         _displayedPageId = entry.Id;
         Canvas.SetPage(image, new Size(entry.WidthPt, entry.HeightPt),
                        CurrentPageStrokes());
+        if (_pendingTabView is { } tabView)
+        {
+            // Tab switch / project reopen: land at that tab's exact
+            // zoom + position (never a refit).
+            _pendingTabView = null;
+            _applyingFit = true;
+            Canvas.RestoreView(tabView.Scale, tabView.Offset);
+            _applyingFit = false;
+            UpdateSegButtons();
+        }
         if (_pendingEntryDirection != 0)
         {
             int direction = _pendingEntryDirection;
@@ -627,16 +678,36 @@ public partial class MainWindow : Window
     /// <summary>
     /// One click: inserts a blank page right after the current one, same
     /// size. Colour: the teacher's sticky picked colour when set,
-    /// otherwise auto-detected from the current slide. Moves to the new
+    /// otherwise the EXACT most-common edge colour of the current
+    /// slide (no averaging — the new page matches the slide
+    /// background with no visible difference). Moves to the new
     /// page ready to write. Undoable (Ctrl+Z).
     /// </summary>
     private void AddPageAfterCurrent()
     {
         if (_doc == null || CurrentEntry == null) return;
         var current = CurrentEntry;
-        string sourceFill = current.IsBlank
-            ? current.FillColor ?? "#FFFFFFFF"
-            : DocumentService.SampleBackgroundColor(Canvas.PageImage);
+        string sourceFill;
+        if (current.IsBlank)
+        {
+            sourceFill = current.FillColor ?? "#FFFFFFFF";
+        }
+        else if (Canvas.PageImage != null && _displayedPageId == current.Id)
+        {
+            sourceFill = DocumentService.SampleBackgroundColor(Canvas.PageImage);
+        }
+        else
+        {
+            // Current slide's bitmap not on screen yet (still loading):
+            // render it just to sample its exact background, rather
+            // than guessing white.
+            try
+            {
+                var bitmap = DocumentService.RenderEntry(_doc, current, 150);
+                sourceFill = DocumentService.SampleBackgroundColor(bitmap);
+            }
+            catch { sourceFill = "#FFFFFFFF"; }
+        }
         string fill = ColorMath.ResolvePageFill(_stickyPageColor, sourceFill);
         var blank = PageEntry.Blank(current.WidthPt, current.HeightPt, fill);
         int index = _page + 1;
@@ -764,11 +835,19 @@ public partial class MainWindow : Window
     /// untouched; the old slide stays until the new bitmap swaps in —
     /// no refit, no white flash.
     /// </summary>
-    private void AfterSequenceChanged(int targetPage)
+    private void AfterSequenceChanged(int targetPage,
+                                      BitmapSource? preloaded = null)
     {
         _page = Math.Clamp(targetPage, 0, Math.Max(0, _pages.Count - 1));
         if (_activeEntry != null) _activeEntry.Page = _page;
         ClearRenderCache();
+        if (preloaded != null && _doc != null)
+        {
+            // Screenshot slide: bitmap already in hand, swap instantly.
+            _cacheDoc = _doc;
+            _cacheDpi = DesiredDpi();
+            _pageCache[_page] = preloaded;
+        }
         _thumbCts?.Cancel();
         _thumbsLoaded = false;
         BuildThumbnails();
@@ -892,7 +971,9 @@ public partial class MainWindow : Window
             _prevBounds = _prevState == WindowState.Normal
                 ? new Rect(Left, Top, Width, Height)
                 : RestoreBounds;
-            _topBarHeight = TopBar.ActualHeight;
+            _topBarHeight = TopBar.ActualHeight +
+                (TabBar?.Visibility == Visibility.Visible
+                    ? TabBar.ActualHeight : 0);
 
             ThumbsPanel.Visibility = Visibility.Collapsed;
             LibraryPanel.Visibility = Visibility.Collapsed;
@@ -900,6 +981,7 @@ public partial class MainWindow : Window
             UpdateBanner.Visibility = Visibility.Collapsed; // reappears after fullscreen
             ClosePopovers();
             TopBar.Visibility = Visibility.Collapsed;
+            if (TabBar != null) TabBar.Visibility = Visibility.Collapsed;
             // Stage grows upward by the top-bar height; compensate so the page
             // stays at the same position, same zoom. No refit, ever.
             // Clamping may apply less (page already flush at top = no blank);
@@ -949,6 +1031,7 @@ public partial class MainWindow : Window
                 Height = _prevBounds.Height;
             }
             TopBar.Visibility = Visibility.Visible;
+            RefreshTabBar(); // tab bar back: switch tabs windowed
             Canvas.ShiftOffset(0, -_fullscreenShiftApplied);
             _fullscreen = false;
             RestoreUpdateBanner();
@@ -1168,6 +1251,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         _closing = true;
+        FlushInkSettings();
         CloseScreenAnnotateWindows();
         _renderTimer.Stop();
         _autosaveTimer.Stop();
@@ -1187,8 +1271,11 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // Don't steal keys while typing in search / go-to boxes.
+        // Don't steal keys while typing in search / hex boxes.
         if (Keyboard.FocusedElement is TextBox) return;
+
+        // Keypad open: digits/backspace/Enter/Escape belong to it.
+        if (KeypadKeyDown(e.Key)) { e.Handled = true; return; }
 
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
@@ -1201,6 +1288,7 @@ public partial class MainWindow : Window
             case Key.H when ctrl: ToggleToolbarCollapsed(); break;
             case Key.H when !ctrl: SelectTool(ToolKind.Highlighter); break;
             case Key.S when !ctrl: SelectTool(ToolKind.Select); break;
+            case Key.Q when !ctrl: SelectTool(ToolKind.Lasso); break;
             case Key.T when !ctrl: SelectTool(ToolKind.Shapes); break;
             case Key.L when ctrl: Library_Click(this, e); break;
             case Key.L when !ctrl: SelectTool(ToolKind.Laser); break;
@@ -1226,28 +1314,36 @@ public partial class MainWindow : Window
             case Key.E when ctrl && shift: ExportPdf_Click(this, e); break;
             case Key.E when !ctrl: SelectTool(ToolKind.Eraser); break;
             case Key.O when ctrl: Open_Click(this, e); break;
+            case Key.S when ctrl && shift: _ = SaveProjectAsync(saveAs: true); break;
+            case Key.S when ctrl: _ = SaveProjectAsync(saveAs: false); break;
+            case Key.Tab when ctrl: CycleTab(shift ? -1 : 1); break;
             case Key.W when ctrl: CloseCurrentFile(); break;
             case Key.N when ctrl && shift: AddPageAfterCurrent(); break;
             case Key.Delete when ctrl: DeletePageAt(_page); break;
             case Key.Z when ctrl && shift: Redo_Click(this, e); break;
             case Key.Z when ctrl: Undo_Click(this, e); break;
             case Key.Y when ctrl: Redo_Click(this, e); break;
-            case Key.PageDown: GoToPage(_page + 1); break;
-            case Key.PageUp: GoToPage(_page - 1); break;
-            case Key.Right when !sliderFocused: GoToPage(_page + 1); break;
-            case Key.Left when !sliderFocused: GoToPage(_page - 1); break;
+            case Key.PageDown: GoToPage(_page + 1, 1); break;
+            case Key.PageUp: GoToPage(_page - 1, -1); break;
+            case Key.Right when !sliderFocused: GoToPage(_page + 1, 1); break;
+            case Key.Left when !sliderFocused: GoToPage(_page - 1, -1); break;
             case Key.OemPlus when !ctrl:
             case Key.Add: Canvas.ZoomCenter(1.25); break;
             case Key.OemMinus when !ctrl:
             case Key.Subtract: Canvas.ZoomCenter(0.8); break;
             case Key.F11: ToggleFullscreen(); break;
             case Key.Escape:
-                if (Canvas?.DismissOverlays() == true)
+                if (Canvas?.EyedropperArmed == true)
+                {
+                    DisarmEyedropper();
+                }
+                else if (Canvas?.DismissOverlays() == true)
                 {
                     SyncGeometryButtons();
                 }
                 else if (RadialCanvas?.Visibility == Visibility.Visible ||
                     PenPop?.Visibility == Visibility.Visible ||
+                    HighlighterPop?.Visibility == Visibility.Visible ||
                     EraserPop?.Visibility == Visibility.Visible ||
                     ShapesPop?.Visibility == Visibility.Visible ||
                     ThumbsPanel?.Visibility == Visibility.Visible ||

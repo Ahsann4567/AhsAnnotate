@@ -11,9 +11,9 @@
 
     <AssemblyName>AhsAnnotate</AssemblyName>
     <RootNamespace>AhsAnnotate</RootNamespace>
-    <Version>0.3.5</Version>
-    <AssemblyVersion>0.3.5.0</AssemblyVersion>
-    <FileVersion>0.3.5.0</FileVersion>
+    <Version>0.4.0</Version>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
+    <FileVersion>0.4.0.0</FileVersion>
     <Product>AhsAnnotate</Product>
     <Title>AhsAnnotate — Annotate PDFs, your way</Title>
     <Description>Free open-source PDF annotation for Windows. Your page. Your zoom. Your ink.</Description>
@@ -23,6 +23,13 @@
     <ApplicationIcon>Assets\AhsAnnotate.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+
+  <!-- Headless logic tests live under tools/ and build separately. -->
+  <ItemGroup>
+    <Compile Remove="tools\**\*.cs" />
+    <Content Remove="tools\**\*" />
+    <None Remove="tools\**\*" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="PDFtoImage" Version="5.2.1" />

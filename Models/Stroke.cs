@@ -10,7 +10,10 @@ public enum ToolKind
     Eraser,
     Select,
     Shapes,
-    Laser
+    Laser,
+    /// <summary>Freeform lasso selection (appended: old values keep
+    /// their meaning in persisted settings).</summary>
+    Lasso
 }
 
 /// <summary>How the page may move. Fullscreen defaults to VerticalOnly.</summary>
@@ -40,7 +43,19 @@ public enum ShapeKind
     Circle,
     Triangle,
     RightTriangle,
-    Axes
+    Axes,
+    // Appended for the Note-style shape picker (v0.4.0): numeric values
+    // of the kinds above are unchanged, so old autosaves still load.
+    /// <summary>Square: opposite corners, sides equal by construction.</summary>
+    Square,
+    /// <summary>Isosceles trapezoid inside the drag box (short top).</summary>
+    Trapezoid,
+    /// <summary>Multi-vertex open polyline; Points are the vertices.</summary>
+    Polyline,
+    /// <summary>Straight dotted line between the two endpoints.</summary>
+    DottedLine,
+    /// <summary>Smooth open curve; Points are the smoothed path.</summary>
+    Curve
 }
 
 /// <summary>Note-style pen types. They scale the chosen thickness and set ink opacity.</summary>
@@ -115,6 +130,15 @@ public sealed class Stroke
 
     public bool PressureSensitive { get; set; } = true;
 
+    /// <summary>Pen type that laid this ink (v0.4.0, appended: old
+    /// autosaves default to Fountain and render as before). Brush
+    /// strokes render/export with brush taper + opacity dynamics.</summary>
+    public PenType Pen { get; set; } = PenType.Fountain;
+
+    [JsonIgnore]
+    public InkProfile Profile =>
+        Pen == PenType.Brush ? InkProfile.Brush : InkProfile.Standard;
+
     public List<InkPoint> Points { get; set; } = new();
 
     [JsonIgnore]
@@ -135,6 +159,7 @@ public sealed class Stroke
         Width = Width,
         Opacity = Opacity,
         PressureSensitive = PressureSensitive,
+        Pen = Pen,
         Points = Points.Select(pt => new InkPoint(pt.X + dx, pt.Y + dy, pt.P)).ToList()
     };
 }

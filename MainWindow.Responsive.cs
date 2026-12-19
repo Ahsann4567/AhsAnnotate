@@ -31,7 +31,7 @@ public partial class MainWindow
         if (_responsiveInit) return;
         _responsiveInit = true;
         // Popovers scroll instead of clipping on short stages.
-        foreach (var pop in new[] { PenPop, EraserPop, ShapesPop, PageColourPop, AboutOverlay })
+        foreach (var pop in new[] { PenPop, HighlighterPop, EraserPop, ShapesPop, PageColourPop, AboutOverlay })
             MakeScrollable(pop);
         SizeChanged += (_, _) => ApplyResponsive();
         ApplyResponsive();
@@ -72,8 +72,8 @@ public partial class MainWindow
             // Uniform scale on every piece of chrome.
             foreach (var el in new FrameworkElement?[]
                      {
-                         TopBarContent, Toolbar, SelectionBar, ThumbsPanel,
-                         LibraryPanel, PenPop, EraserPop, ShapesPop,
+                         TopBarContent, TabBarContent, Toolbar, SelectionBar, ThumbsPanel,
+                         LibraryPanel, PenPop, HighlighterPop, EraserPop, ShapesPop,
                          PageColourPop, AboutOverlay, StartScreen,
                          RestoreBanner, UpdateBanner, BatchOverlay,
                          GoToOverlay, BusyOverlay, ToolbarPill, ClockText,
@@ -120,9 +120,10 @@ public partial class MainWindow
             LibraryPanel.Width = ChromeLogic.ClampPanelWidth(320, stageW);
             LibraryPanel.MaxHeight = Math.Max(240, stageH - 88);
         }
-        ClampPop(PenPop, 272, 150, stageW, stageH, bottom: true);
+        ClampPop(PenPop, 470, 110, stageW, stageH, bottom: true);
+        ClampPop(HighlighterPop, 470, 150, stageW, stageH, bottom: true);
         ClampPop(EraserPop, 256, 230, stageW, stageH, bottom: true);
-        ClampPop(ShapesPop, 340, 300, stageW, stageH, bottom: true);
+        ClampPop(ShapesPop, 580, 140, stageW, stageH, bottom: true);
         ClampPop(PageColourPop, 286, 256, stageW, stageH, bottom: false);
         if (AboutOverlay != null)
         {

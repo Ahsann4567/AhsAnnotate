@@ -45,8 +45,17 @@ public sealed partial class PageCanvas : FrameworkElement
     /// <summary>Highlighter ink colour (colour wheel can change it).</summary>
     public string HighlighterColor { get; set; } = "#FFFACC15";
     public double CurrentThickness { get; set; } = 3;
+    /// <summary>Highlighter stroke width in PDF points (its own slider,
+    /// persisted separately from pen thickness; was a fixed 14).</summary>
+    public double HighlighterThickness { get; set; } =
+        InkPalette.HighlighterThicknessDefault;
     public PenType CurrentPenType { get; set; } = PenType.Fountain;
     public ShapeKind CurrentShape { get; set; } = ShapeKind.Line;
+    /// <summary>Intelligent identification (shapes picker): with the
+    /// Shapes tool, drag a rough circle/rectangle/triangle/line/arrow
+    /// freehand and it snaps to the perfect shape on release;
+    /// unrecognised strokes stay as freehand ink.</summary>
+    public bool IntelligentShapes { get; set; }
     public MoveLock LockMode { get; set; } = MoveLock.Free;
 
     public double ViewScale { get; private set; } = ActualSizeScale;
@@ -67,6 +76,10 @@ public sealed partial class PageCanvas : FrameworkElement
     /// shapes, eraser, geometry ink): MainWindow auto-hides popovers
     /// and the slide panel so nothing covers the writing.</summary>
     public event EventHandler? WritingStarted;
+    /// <summary>Eyedropper tap resolved: sampled page colour as
+    /// #AARRGGBB, or null when the tap missed the page / no bitmap.
+    /// The tap never draws ink.</summary>
+    public event Action<string?>? EyedropperPicked;
     public event Action<List<TransformItem>>? SelectionTransformed;
     /// <summary>Selection set changed (MainWindow shows Duplicate/Delete bar).</summary>
     public event Action? SelectionChanged;
@@ -74,7 +87,7 @@ public sealed partial class PageCanvas : FrameworkElement
     private enum DragMode
     {
         None, PointerPan, MiddlePan, Draw, Erase, Shape,
-        SelectRect, SelectMove, SelectScale, SelectRotate, RulerMove, RulerRotate, ProtractorMove, Laser
+        SelectRect, SelectLasso, SelectMove, SelectScale, SelectRotate, RulerMove, RulerRotate, ProtractorMove, Laser
     }
 
     private DragMode _drag = DragMode.None;
@@ -92,6 +105,7 @@ public sealed partial class PageCanvas : FrameworkElement
     private readonly List<Stroke> _selected = new();
     private Point _selectRectStart;       // page coords
     private Point _selectRectCurrent;     // page coords
+    private readonly List<InkPoint> _lassoPoints = new(); // page coords
     private Point _lastPagePos;
     private List<TransformItem>? _transformBefore;
     private Point _scaleAnchor;           // page coords (opposite corner)
@@ -191,26 +205,46 @@ public sealed partial class PageCanvas : FrameworkElement
     private DateTime _lastWheelPageChange = DateTime.MinValue;
 
     // Cached layers: page + committed ink in _baseVisual (rebuilt only
-    // when ink/page/view changes), live stroke in _liveVisual (the
-    // only thing redrawn per pen point), selection/overlays in
-    // _overlayVisual. Writing no longer repaints the whole page and
-    // every old stroke for each sample: ink feels fast on the board.
+    // when ink/page/view changes), live freehand ink appended slice by
+    // slice into _liveInkVisual (O(1) per pen point — the whole live
+    // stroke is NEVER redrawn while writing), live shapes in
+    // _liveVisual, selection/overlays in _overlayVisual. Writing no
+    // longer repaints the whole page, every old stroke, or even the
+    // current stroke for each sample: ink feels fast on the board.
     private readonly DrawingVisual _baseVisual = new();
+    private readonly DrawingVisual _liveInkVisual = new();
     private readonly DrawingVisual _liveVisual = new();
     private readonly DrawingVisual _overlayVisual = new();
     private bool _baseDirty = true;
     private void MarkInkDirty() => _baseDirty = true;
-    protected override int VisualChildrenCount => 3;
+    protected override int VisualChildrenCount => 4;
     protected override Visual GetVisualChild(int index) => index switch
     {
         0 => _baseVisual,
-        1 => _liveVisual,
+        1 => _liveInkVisual,
+        2 => _liveVisual,
         _ => _overlayVisual
     };
+
+    // Incremental live-ink state (see AppendLiveInk).
+    private int _liveRenderedCount;
+    private (double X, double Y) _livePrevLeft, _livePrevRight;
+    private double _livePrevHalf;
+    private double _liveArcLength;
+    private readonly Dictionary<int, Brush> _liveBrushCache = new();
+
+    // Velocity dynamics tracking for the stroke being laid.
+    private DateTime _lastInkAt;
+    private Point _lastInkPagePos;
+
+    // One-finger writing state (pen/highlighter/eraser + finger).
+    private bool _touchWriting;
+    private int? _touchWritingId;
 
     public PageCanvas()
     {
         AddVisualChild(_baseVisual);
+        AddVisualChild(_liveInkVisual);
         AddVisualChild(_liveVisual);
         AddVisualChild(_overlayVisual);
         ClipToBounds = true;
@@ -252,6 +286,9 @@ public sealed partial class PageCanvas : FrameworkElement
         PageSizePt = pageSizePt;
         Strokes = strokes;
         _liveStroke = null;
+        ClearLiveInk();
+        _touchWriting = false;
+        _touchWritingId = null;
         _selected.Clear(); SelectionChanged?.Invoke(); // always sync selection UI
         PageSwapPending = false;
         MarkInkDirty();
@@ -365,6 +402,16 @@ public sealed partial class PageCanvas : FrameworkElement
         return ViewOffset.Y - beforeY;
     }
 
+    /// <summary>Restores a saved view exactly (tab switch / project
+    /// reopen): scale + offset as the teacher left them, clamped only
+    /// against showing blank space. Never a refit.</summary>
+    public void RestoreView(double scale, Point offset)
+    {
+        if (scale > 0) ViewScale = ClampScale(scale);
+        ViewOffset = ClampedOffset(offset);
+        NotifyViewChanged();
+    }
+
     /// <summary>Pan honouring the movement lock and the no-blank clamp.
     /// Returns false when the page edge stopped the movement.</summary>
     private bool ApplyPanDelta(double dx, double dy)
@@ -390,17 +437,64 @@ public sealed partial class PageCanvas : FrameworkElement
     }
 
     /// <summary>
-    /// After a wheel-driven slide change: next slide starts at its top,
-    /// previous slide at its bottom (reading flow). Zoom/X untouched.
+    /// Slide-changer continuity landing, applied at bitmap-swap time
+    /// for every sequential step (next/prev buttons, keys, wheel edge,
+    /// swipe, slider step): next page flush at its top, previous page
+    /// flush at its bottom, so scrolling continues exactly where the
+    /// visible part ended — no gap, nothing skipped. A jump lands at
+    /// the top (direction +1). Zoom and X are untouched; this is the
+    /// user's own page-change action, never a refit.
     /// </summary>
     public void SetPageEntryOffset(int direction)
     {
-        // Flush: next slide at its exact top, previous at its exact
-        // bottom; a short page stays centred. Zero blank either way.
-        double y = ViewGeometry.PageEntryOffsetY(
+        double y = ViewGeometry.ContinuationOffsetY(
             ActualHeight, PageSizePt.Height, ViewScale, direction);
         ViewOffset = ClampedOffset(new Point(ViewOffset.X, y));
         NotifyViewChanged();
+    }
+
+    // ----- Eyedropper: next tap samples the page bitmap, draws nothing -----
+
+    /// <summary>Armed by the popover eyedropper button; the next
+    /// mouse/stylus/finger tap on the page picks that pixel's colour
+    /// (page bitmap only — ink strokes on top are not sampled).</summary>
+    public bool EyedropperArmed { get; set; }
+
+    private bool TryEyedropperPick(Point screenPos)
+    {
+        if (!EyedropperArmed) return false;
+        EyedropperArmed = false;
+        EyedropperPicked?.Invoke(SamplePageColor(screenPos));
+        return true;
+    }
+
+    private string? SamplePageColor(Point screenPos)
+    {
+        if (PageImage == null || PageSizePt.Width <= 0 || PageSizePt.Height <= 0)
+            return null;
+        var page = ScreenToPage(screenPos);
+        if (page.X < 0 || page.Y < 0 ||
+            page.X >= PageSizePt.Width || page.Y >= PageSizePt.Height)
+            return null; // tapped off the page: cancel, change nothing
+        int px = Math.Clamp(
+            (int)(page.X / PageSizePt.Width * PageImage.PixelWidth),
+            0, PageImage.PixelWidth - 1);
+        int py = Math.Clamp(
+            (int)(page.Y / PageSizePt.Height * PageImage.PixelHeight),
+            0, PageImage.PixelHeight - 1);
+        try
+        {
+            BitmapSource source = PageImage;
+            if (source.Format != PixelFormats.Bgra32 &&
+                source.Format != PixelFormats.Pbgra32 &&
+                source.Format != PixelFormats.Bgr32)
+                source = new FormatConvertedBitmap(
+                    source, PixelFormats.Bgra32, null, 0);
+            var pixel = new byte[4];
+            source.CopyPixels(new Int32Rect(px, py, 1, 1), pixel, 4, 0);
+            return ColorMath.ToHex(pixel[2], pixel[1], pixel[0]); // BGRA
+        }
+        catch { return null; }
     }
 
     public Point ScreenToPage(Point screen) =>
@@ -414,6 +508,15 @@ public sealed partial class PageCanvas : FrameworkElement
     private void NotifyViewChanged()
     {
         MarkInkDirty();
+        // Live-ink slices carry the old transform; rebuild them under
+        // the new one (view changes mid-stroke are rare — pan/zoom
+        // while writing — so this O(n) once is fine).
+        if (_drag == DragMode.Draw && _liveStroke != null &&
+            _liveInkVisual.Children.Count > 0)
+        {
+            ClearLiveInk();
+            AppendLiveInk();
+        }
         InvalidateVisual();
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -461,17 +564,234 @@ public sealed partial class PageCanvas : FrameworkElement
         dc.Pop();
     }
 
-    /// <summary>Live stroke only: called per pen point instead of a
-    /// full repaint, so writing stays fast however much ink is down.</summary>
+    /// <summary>Live shape preview only. Freehand ink is NOT drawn
+    /// here: AppendLiveInk adds one slice per new sample, so a long
+    /// stroke costs the same per point as a short one.</summary>
     private void DrawLiveLayer()
     {
         using var dc = _liveVisual.RenderOpen();
-        if (_liveStroke == null || PageSizePt.Width <= 0) return;
+        if (_liveStroke == null || PageSizePt.Width <= 0 ||
+            _drag == DragMode.Draw)
+            return;
         dc.PushTransform(new TranslateTransform(ViewOffset.X, ViewOffset.Y));
         dc.PushTransform(new ScaleTransform(ViewScale, ViewScale));
-        ExportService.DrawStrokeWpf(dc, _liveStroke, 1.0);
+        ExportService.DrawStrokeWpf(dc, _liveStroke, 1.0, live: true);
         dc.Pop();
         dc.Pop();
+    }
+
+    // ----- Incremental live ink (fast writing) -----
+    //
+    // Lag audit (v0.4.0): the old path re-smoothed and re-outlined the
+    // ENTIRE live stroke on every sample (O(n^2) over a stroke) and
+    // re-smoothed every committed stroke on every base repaint. Now:
+    // coalesced stylus packets are all consumed, each new sample
+    // appends exactly one ribbon slice visual (O(1)), committed ink
+    // uses a smoothed-points cache, and the base layer only repaints
+    // when ink/page/view actually change.
+
+    private Brush LiveBrush(double opacity)
+    {
+        var (a, r, g, b) = ExportService.ParseColor(
+            _liveStroke?.Color ?? CurrentColor);
+        int alpha = Math.Clamp(
+            (int)Math.Round(a * Math.Clamp(opacity, 0.02, 1)), 0, 255);
+        int key = (alpha << 24) | (r << 16) | (g << 8) | b;
+        if (_liveBrushCache.TryGetValue(key, out var cached)) return cached;
+        var brush = new SolidColorBrush(
+            Color.FromArgb((byte)alpha, r, g, b));
+        brush.Freeze();
+        if (_liveBrushCache.Count > 96) _liveBrushCache.Clear();
+        _liveBrushCache[key] = brush;
+        return brush;
+    }
+
+    private double LiveHalfWidth(InkPoint pt, double arcFromStart)
+    {
+        var stroke = _liveStroke!;
+        double half = stroke.PressureSensitive
+            ? InkGeometry.HalfWidth(stroke.Width, pt.P, stroke.Profile)
+            : stroke.Width / 2;
+        // Start taper is known live; the end taper is applied to the
+        // committed stroke on lift (the tip point is not known yet).
+        if (stroke.PressureSensitive)
+            half *= InkGeometry.TaperFactor(
+                arcFromStart, stroke.Width, stroke.Profile);
+        return Math.Max(0.12, half);
+    }
+
+    private double LiveOpacity(InkPoint a, InkPoint b)
+    {
+        var stroke = _liveStroke!;
+        double opacity = stroke.EffectiveOpacity;
+        if (stroke.Profile == InkProfile.Brush)
+            opacity *= InkGeometry.OpacityScale(
+                (a.P + b.P) / 2, InkProfile.Brush);
+        return opacity;
+    }
+
+    /// <summary>Starts the incremental renderer for _liveStroke.</summary>
+    private void BeginLiveInk()
+    {
+        ClearLiveInk();
+        AppendLiveInk();
+    }
+
+    private void ClearLiveInk()
+    {
+        _liveInkVisual.Children.Clear();
+        _liveRenderedCount = 0;
+        _liveArcLength = 0;
+        _livePrevHalf = 0;
+    }
+
+    /// <summary>Appends ribbon slices for samples not yet rendered.
+    /// Each slice is its own tiny visual sharing the previous slice's
+    /// edge exactly; a joint disc covers the outer gap on turns.</summary>
+    private void AppendLiveInk()
+    {
+        var stroke = _liveStroke;
+        if (stroke == null || stroke.Points.Count == 0) return;
+        var pts = stroke.Points;
+
+        if (_liveRenderedCount == 0)
+        {
+            var first = pts[0];
+            _livePrevHalf = LiveHalfWidth(first, 0);
+            _livePrevLeft = (first.X, first.Y - _livePrevHalf);
+            _livePrevRight = (first.X, first.Y + _livePrevHalf);
+            _liveRenderedCount = 1;
+            AddLiveVisual(dc => dc.DrawEllipse(
+                LiveBrush(LiveOpacity(first, first)), null,
+                new Point(first.X, first.Y),
+                _livePrevHalf, _livePrevHalf));
+        }
+
+        for (int i = _liveRenderedCount; i < pts.Count; i++)
+        {
+            var prev = pts[i - 1];
+            var cur = pts[i];
+            double dx = cur.X - prev.X, dy = cur.Y - prev.Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-6) { _liveRenderedCount = i + 1; continue; }
+            _liveArcLength += len;
+            double nx = -dy / len, ny = dx / len;
+            double half = LiveHalfWidth(cur, _liveArcLength);
+            var left = (X: cur.X + nx * half, Y: cur.Y + ny * half);
+            var right = (X: cur.X - nx * half, Y: cur.Y - ny * half);
+            var prevLeft = _livePrevLeft;
+            var prevRight = _livePrevRight;
+            double prevHalf = _livePrevHalf;
+            var brush = LiveBrush(LiveOpacity(prev, cur));
+            AddLiveVisual(dc =>
+            {
+                var geo = new StreamGeometry { FillRule = FillRule.Nonzero };
+                using (var ctx = geo.Open())
+                {
+                    ctx.BeginFigure(
+                        new Point(prevLeft.X, prevLeft.Y), true, true);
+                    ctx.LineTo(new Point(left.X, left.Y), true, false);
+                    ctx.LineTo(new Point(right.X, right.Y), true, false);
+                    ctx.LineTo(new Point(prevRight.X, prevRight.Y),
+                               true, false);
+                }
+                geo.Freeze();
+                dc.DrawGeometry(brush, null, geo);
+                // No joint disc: slices share an exact edge, so the
+                // union is the ribbon itself; a disc would stack
+                // alpha and dot brush/highlighter ink at every joint.
+            });
+            _livePrevLeft = left;
+            _livePrevRight = right;
+            _livePrevHalf = half;
+            _liveRenderedCount = i + 1;
+        }
+
+        // Bake hundreds of slice visuals into one so a very long
+        // stroke does not grow the visual tree without bound.
+        if (_liveInkVisual.Children.Count > 240) BakeLiveInk();
+    }
+
+    private void AddLiveVisual(Action<DrawingContext> draw)
+    {
+        var visual = new DrawingVisual
+        {
+            Transform = new TransformGroup
+            {
+                Children =
+                {
+                    new ScaleTransform(ViewScale, ViewScale),
+                    new TranslateTransform(ViewOffset.X, ViewOffset.Y)
+                }
+            }
+        };
+        using (var dc = visual.RenderOpen()) draw(dc);
+        _liveInkVisual.Children.Add(visual);
+    }
+
+    private void BakeLiveInk()
+    {
+        var baked = new DrawingVisual();
+        using (var dc = baked.RenderOpen())
+        {
+            foreach (DrawingVisual child in _liveInkVisual.Children)
+            {
+                if (child.Transform != null)
+                    dc.PushTransform(child.Transform);
+                dc.DrawDrawing(child.Drawing);
+                if (child.Transform != null) dc.Pop();
+            }
+        }
+        _liveInkVisual.Children.Clear();
+        _liveInkVisual.Children.Add(baked);
+    }
+
+    /// <summary>Discards the in-progress finger stroke (a second
+    /// contact landed / stylus took over): the hand is about to rub,
+    /// so the partial ink must not commit.</summary>
+    private void CancelTouchInk()
+    {
+        if (!_touchWriting) return;
+        _touchWriting = false;
+        _touchWritingId = null;
+        if (_drag == DragMode.Draw)
+        {
+            _liveStroke = null;
+            ClearLiveInk();
+        }
+        else if (_drag == DragMode.Erase && _erasedThisDrag.Count > 0)
+        {
+            StrokesErased?.Invoke(new List<Stroke>(_erasedThisDrag));
+            _erasedThisDrag.Clear();
+        }
+        if (_drag is DragMode.Draw or DragMode.Erase)
+            _drag = DragMode.None;
+        InvalidateVisual();
+    }
+
+    // ----- Velocity dynamics -----
+
+    private void BeginInkTracking(Point screenPos)
+    {
+        _lastInkPagePos = ScreenToPage(screenPos);
+        _lastInkAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Pressure with velocity thinning baked in (brush thins
+    /// most). <paramref name="sampleMs"/> is the time this sample
+    /// represents (event interval / coalesced packet count).</summary>
+    private double DynamicPressure(InkPoint pagePoint, double rawPressure,
+                                   double sampleMs)
+    {
+        double dist = Math.Sqrt(
+            Math.Pow(pagePoint.X - _lastInkPagePos.X, 2) +
+            Math.Pow(pagePoint.Y - _lastInkPagePos.Y, 2));
+        _lastInkPagePos = new Point(pagePoint.X, pagePoint.Y);
+        if (_liveStroke == null || !_liveStroke.PressureSensitive)
+            return rawPressure;
+        double speed = dist / Math.Max(1.0, sampleMs);
+        return InkDynamics.EffectivePressure(
+            rawPressure, speed, _liveStroke.Profile);
     }
 
     /// <summary>Selection bounds in stage DIP (for the floating
@@ -502,6 +822,23 @@ public sealed partial class PageCanvas : FrameworkElement
     private void DrawSelection(DrawingContext dc)
     {
         var accent = new SolidColorBrush(Color.FromRgb(79, 70, 229));
+        if (_drag == DragMode.SelectLasso && _lassoPoints.Count >= 2)
+        {
+            // Freeform lasso loop: dashed outline + soft fill, closing
+            // back to the start so the circled area is obvious.
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                ctx.BeginFigure(PageToScreen(_lassoPoints[0].X, _lassoPoints[0].Y),
+                                true, true);
+                ctx.PolyLineTo(_lassoPoints.Skip(1)
+                    .Select(p => PageToScreen(p.X, p.Y)).ToList(), true, false);
+            }
+            geo.Freeze();
+            var pen = new Pen(accent, 1.6) { DashStyle = DashStyles.Dash };
+            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(36, 79, 70, 229)),
+                            pen, geo);
+        }
         if (_drag == DragMode.SelectRect)
         {
             var p0 = PageToScreen(Math.Min(_selectRectStart.X, _selectRectCurrent.X),
@@ -828,6 +1165,7 @@ public sealed partial class PageCanvas : FrameworkElement
     protected override void OnStylusDown(StylusDownEventArgs e)
     {
         _stylusDown = true;
+        CancelTouchInk(); // stylus wins over a finger stroke in progress
         EndPalmErase(); // stylus wins: commit any rub, never erase while writing
         base.OnStylusDown(e); // promotes to mouse: stylus draws with pen tool
     }
@@ -864,7 +1202,9 @@ public sealed partial class PageCanvas : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        CancelTouchInk(); // mouse/stylus and finger ink never coexist
         var pos = e.GetPosition(this);
+        if (TryEyedropperPick(pos)) { e.Handled = true; return; }
         _inertiaTimer.Stop();
         CaptureMouse();
         _downPos = pos;
@@ -877,7 +1217,8 @@ public sealed partial class PageCanvas : FrameworkElement
         // Slide bitmap still loading: previous page is on screen, so ink
         // tools pause briefly (pan/zoom still work) — no wrong-page ink.
         if (PageSwapPending && Tool is ToolKind.Pen or ToolKind.Highlighter
-                or ToolKind.Shapes or ToolKind.Eraser or ToolKind.Select)
+                or ToolKind.Shapes or ToolKind.Eraser or ToolKind.Select
+                or ToolKind.Lasso)
         {
             _drag = DragMode.None;
             e.Handled = true;
@@ -911,7 +1252,7 @@ public sealed partial class PageCanvas : FrameworkElement
         else
         {
             if (Tool is ToolKind.Pen or ToolKind.Highlighter
-                    or ToolKind.Shapes or ToolKind.Eraser)
+                    or ToolKind.Shapes or ToolKind.Eraser or ToolKind.Lasso)
                 WritingStarted?.Invoke(this, EventArgs.Empty);
             switch (Tool)
             {
@@ -926,20 +1267,28 @@ public sealed partial class PageCanvas : FrameworkElement
                     bool snapped = Tool == ToolKind.Pen && TryBeginEdgeSnap(pos);
                     _liveStroke = NewStroke(snapped ? SnapToEdge(pos) : pos, PressureOf(e));
                     _drag = DragMode.Draw;
-                    DrawLiveLayer();
+                    BeginInkTracking(pos);
+                    BeginLiveInk();
                     break;
                 case ToolKind.Shapes:
                 {
                     var p = ScreenToPage(pos);
+                    // Intelligent identification, polyline and curve
+                    // collect a free path; the other shapes are the
+                    // classic two-point drag box / endpoints.
+                    bool freePath = IntelligentShapes ||
+                        CurrentShape is ShapeKind.Polyline or ShapeKind.Curve;
                     _liveStroke = new Stroke
                     {
-                        Kind = CurrentShape,
+                        Kind = IntelligentShapes ? ShapeKind.Freehand : CurrentShape,
                         Color = CurrentColor,
                         Width = CurrentThickness,
                         Opacity = 1,
                         PressureSensitive = false,
-                        Points = { new InkPoint(p.X, p.Y), new InkPoint(p.X, p.Y) }
+                        Points = { new InkPoint(p.X, p.Y) }
                     };
+                    if (!freePath)
+                        _liveStroke.Points.Add(new InkPoint(p.X, p.Y));
                     _drag = DragMode.Shape;
                     DrawLiveLayer();
                     break;
@@ -951,6 +1300,9 @@ public sealed partial class PageCanvas : FrameworkElement
                     break;
                 case ToolKind.Select:
                     BeginSelect(pos);
+                    break;
+                case ToolKind.Lasso:
+                    BeginLasso(pos);
                     break;
                 case ToolKind.Laser:
                     _drag = DragMode.Laser;
@@ -1050,6 +1402,9 @@ public sealed partial class PageCanvas : FrameworkElement
             case DragMode.SelectRect:
                 _selectRectCurrent = page;
                 break;
+            case DragMode.SelectLasso:
+                AppendLassoPoint(page);
+                break;
             case DragMode.SelectMove:
             {
                 double dx = page.X - _lastPagePos.X, dy = page.Y - _lastPagePos.Y;
@@ -1092,10 +1447,14 @@ public sealed partial class PageCanvas : FrameworkElement
         InvalidateVisual();
     }
 
-    /// <summary>Shared select-drag finish: box select or transform undo.</summary>
+    /// <summary>Shared select-drag finish: box/lasso select or transform undo.</summary>
     private void EndSelectDrag()
     {
-        if (_drag == DragMode.SelectRect)
+        if (_drag == DragMode.SelectLasso)
+        {
+            FinishLasso();
+        }
+        else if (_drag == DragMode.SelectRect)
         {
             double minX = Math.Min(_selectRectStart.X, _selectRectCurrent.X);
             double maxX = Math.Max(_selectRectStart.X, _selectRectCurrent.X);
@@ -1143,6 +1502,58 @@ public sealed partial class PageCanvas : FrameworkElement
         _drag = DragMode.SelectRect;
         _selectRectStart = page;
         _selectRectCurrent = page;
+    }
+
+    /// <summary>Lasso press: grabbing the existing selection's handles
+    /// or body moves/resizes the group (same as Select); anywhere else
+    /// starts a freeform loop around the annotations to take.</summary>
+    private void BeginLasso(Point pos)
+    {
+        _lastPagePos = ScreenToPage(pos);
+        if (TryGrabSelection(pos)) return;
+        _drag = DragMode.SelectLasso;
+        _lassoPoints.Clear();
+        var page = ScreenToPage(pos);
+        _lassoPoints.Add(new InkPoint(page.X, page.Y));
+        InvalidateVisual();
+    }
+
+    private void AppendLassoPoint(Point page)
+    {
+        if (_lassoPoints.Count > 0)
+        {
+            var last = _lassoPoints[^1];
+            double dx = page.X - last.X, dy = page.Y - last.Y;
+            // ~3 DIP between kept points: smooth loop, bounded count.
+            double minStep = 3.0 / Math.Max(0.2, ViewScale);
+            if (dx * dx + dy * dy < minStep * minStep) return;
+        }
+        _lassoPoints.Add(new InkPoint(page.X, page.Y));
+    }
+
+    /// <summary>Lasso release: everything whose outline is fully inside
+    /// the loop becomes the selection (move/resize handles, corner
+    /// Duplicate/Delete/Done and undo all work as for box select).
+    /// A tap-sized loop is a click: select the ink under it, or clear.</summary>
+    private void FinishLasso()
+    {
+        var polygon = _lassoPoints.ToList();
+        _lassoPoints.Clear();
+        if (polygon.Count >= 3 && LassoGeometry.Area(polygon) > 25)
+        {
+            _selected.Clear();
+            _selected.AddRange(LassoGeometry.SelectInside(Strokes, polygon));
+            SelectionChanged?.Invoke();
+        }
+        else if (polygon.Count > 0)
+        {
+            var screen = PageToScreen(polygon[0].X, polygon[0].Y);
+            if (HitStroke(screen) is { } hit)
+                SetSelection(new[] { hit });
+            else
+                ClearSelection();
+        }
+        InvalidateVisual();
     }
 
     /// <summary>Recolour / re-thickness the selection (shape edit via
@@ -1229,6 +1640,10 @@ public sealed partial class PageCanvas : FrameworkElement
                 _selectRectCurrent = ScreenToPage(pos);
                 InvalidateVisual();
                 return;
+            case DragMode.SelectLasso:
+                AppendLassoPoint(ScreenToPage(pos));
+                InvalidateVisual();
+                return;
             case DragMode.SelectRotate:
             {
                 var page = ScreenToPage(pos);
@@ -1277,10 +1692,24 @@ public sealed partial class PageCanvas : FrameworkElement
                 if (_liveStroke != null && e.LeftButton == MouseButtonState.Pressed)
                 {
                     var p = ScreenToPage(pos);
-                    var end = new InkPoint(p.X, p.Y);
-                    if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
-                        end = ShapeGeometry.Constrain(_liveStroke.Kind, _liveStroke.Points[0], end);
-                    _liveStroke.Points[1] = end;
+                    bool freePath = IntelligentShapes ||
+                        _liveStroke.Kind is ShapeKind.Polyline or ShapeKind.Curve;
+                    if (freePath)
+                    {
+                        var last = _liveStroke.Points[^1];
+                        if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.15)
+                            _liveStroke.Points.Add(new InkPoint(p.X, p.Y, PressureOf(e)));
+                    }
+                    else
+                    {
+                        var end = new InkPoint(p.X, p.Y);
+                        // Square is equal-sided by construction; Shift
+                        // constrains the rest (square box / 45°).
+                        if (_liveStroke.Kind == ShapeKind.Square ||
+                            (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+                            end = ShapeGeometry.Constrain(_liveStroke.Kind, _liveStroke.Points[0], end);
+                        _liveStroke.Points[1] = end;
+                    }
                     DrawLiveLayer();
                 }
                 return;
@@ -1288,22 +1717,32 @@ public sealed partial class PageCanvas : FrameworkElement
                 if (_liveStroke != null && e.LeftButton == MouseButtonState.Pressed)
                 {
                     // Collect EVERY stylus sample since the last event
-                    // (boards report faster than mouse-move): denser
-                    // points = smoother live curve, no faceting.
+                    // (coalesced packets: boards report faster than
+                    // mouse-move): denser points = smoother live curve,
+                    // no faceting, no dropped fast-writing samples.
                     bool added = false;
+                    var now = DateTime.UtcNow;
+                    double elapsedMs = Math.Max(1.0,
+                        (now - _lastInkAt).TotalMilliseconds);
                     if (e.StylusDevice != null && _snapSegment == null)
                     {
                         try
                         {
-                            foreach (var sp in e.StylusDevice.GetStylusPoints(this))
+                            var packets = e.StylusDevice.GetStylusPoints(this);
+                            double sampleMs = elapsedMs /
+                                Math.Max(1, packets.Count);
+                            foreach (var sp in packets)
                             {
                                 var pp = ScreenToPage(new Point(sp.X, sp.Y));
                                 var l = _liveStroke.Points[^1];
                                 if (Math.Abs(pp.X - l.X) + Math.Abs(pp.Y - l.Y) > 0.15)
                                 {
+                                    double pressure = DynamicPressure(
+                                        new InkPoint(pp.X, pp.Y),
+                                        Math.Clamp(sp.PressureFactor, 0.05, 1.0),
+                                        sampleMs);
                                     _liveStroke.Points.Add(InkSmoothing.FilterPoint(l,
-                                        new InkPoint(pp.X, pp.Y,
-                                            Math.Clamp(sp.PressureFactor, 0.05, 1.0))));
+                                        new InkPoint(pp.X, pp.Y, pressure)));
                                     added = true;
                                 }
                             }
@@ -1317,20 +1756,74 @@ public sealed partial class PageCanvas : FrameworkElement
                         var last = _liveStroke.Points[^1];
                         if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.15)
                         {
+                            double pressure = DynamicPressure(
+                                new InkPoint(p.X, p.Y), PressureOf(e),
+                                elapsedMs);
                             _liveStroke.Points.Add(_snapSegment != null
-                                ? new InkPoint(p.X, p.Y, PressureOf(e))
+                                ? new InkPoint(p.X, p.Y, pressure)
                                 : InkSmoothing.FilterPoint(last,
-                                    new InkPoint(p.X, p.Y, PressureOf(e))));
+                                    new InkPoint(p.X, p.Y, pressure)));
                             added = true;
                         }
                     }
-                    if (added) DrawLiveLayer();
+                    _lastInkAt = now;
+                    if (added) AppendLiveInk(); // O(1) slice, no redraw
                 }
                 return;
             case DragMode.Erase:
                 if (e.LeftButton == MouseButtonState.Pressed) EraseAt(pos);
                 return;
         }
+    }
+
+    /// <summary>Commits the live stroke (mouse, stylus or finger):
+    /// smooths the stored path once, applies shape recognition /
+    /// simplification, clears the incremental slices and hands the
+    /// stroke to MainWindow. Screen, autosave and export then show
+    /// the identical curve.</summary>
+    private void FinishLiveStroke()
+    {
+        if (_liveStroke == null) { ClearLiveInk(); return; }
+        var stroke = _liveStroke;
+        _liveStroke = null;
+        ClearLiveInk();
+        bool bigEnough = stroke.Kind == ShapeKind.Freehand
+            ? stroke.Points.Count > 0
+            : ShapeGeometry.Bounds(stroke) is var b &&
+              (b.MaxX - b.MinX > 2 || b.MaxY - b.MinY > 2);
+        if (bigEnough)
+        {
+            if (_drag == DragMode.Shape && IntelligentShapes)
+            {
+                // Intelligent identification: rough shape snaps to
+                // the perfect one; unrecognised ink stays freehand.
+                if (ShapeRecognition.Recognize(stroke.Points) is { } rec)
+                {
+                    stroke.Kind = rec.Kind;
+                    stroke.Points = new List<InkPoint> { rec.A, rec.B };
+                }
+                else
+                {
+                    stroke.Points = InkSmoothing.Smooth(stroke.Points);
+                }
+            }
+            else if (stroke.Kind == ShapeKind.Polyline)
+            {
+                var simplified = ShapeRecognition.Simplify(
+                    stroke.Points, epsilonPt: 2.5);
+                if (simplified.Count >= 2) stroke.Points = simplified;
+            }
+            else if (stroke.Kind == ShapeKind.Curve)
+            {
+                stroke.Points = InkSmoothing.Smooth(stroke.Points);
+            }
+            else if (stroke.Kind == ShapeKind.Freehand)
+            {
+                stroke.Points = InkSmoothing.Smooth(stroke.Points);
+            }
+            StrokeCompleted?.Invoke(stroke);
+        }
+        InvalidateVisual();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -1353,24 +1846,7 @@ public sealed partial class PageCanvas : FrameworkElement
                 break;
             case DragMode.Draw:
             case DragMode.Shape:
-                if (_liveStroke != null)
-                {
-                    var stroke = _liveStroke;
-                    _liveStroke = null;
-                    bool bigEnough = stroke.Kind == ShapeKind.Freehand
-                        ? stroke.Points.Count > 0
-                        : ShapeGeometry.Bounds(stroke) is var b &&
-                          (b.MaxX - b.MinX > 2 || b.MaxY - b.MinY > 2);
-                    if (bigEnough)
-                    {
-                        // Store the smoothed path: screen ink, autosave
-                        // and export all show the same Note-style curve.
-                        if (stroke.Kind == ShapeKind.Freehand)
-                            stroke.Points = InkSmoothing.Smooth(stroke.Points);
-                        StrokeCompleted?.Invoke(stroke);
-                    }
-                    InvalidateVisual();
-                }
+                FinishLiveStroke();
                 break;
             case DragMode.Erase:
                 if (_erasedThisDrag.Count > 0)
@@ -1390,6 +1866,9 @@ public sealed partial class PageCanvas : FrameworkElement
                 InvalidateVisual();
                 break;
             }
+            case DragMode.SelectLasso:
+                FinishLasso();
+                break;
             case DragMode.SelectMove:
             case DragMode.SelectScale:
             case DragMode.SelectRotate:
@@ -1526,10 +2005,12 @@ public sealed partial class PageCanvas : FrameworkElement
         PageChangeRequested?.Invoke(direction);
     }
 
-    // ----- Touch: one finger pans (never draws), with inertia.
-    // Pen selected + 2-finger/hand rub = automatic eraser; lift = pen
-    // again. 3+ contacts or a large palm contact erase immediately.
-    // Active stylus writing suppresses it (resting hand is safe). -----
+    // ----- Touch: the selected tool decides what one finger does.
+    // Pen/highlighter/eraser + one finger WRITES (passive/silicone
+    // stylus included — it reports as touch); Pointer + finger pans /
+    // swipes slides; Select/Lasso edit. 2+ fingers / hand rub =
+    // automatic eraser, lift = pen again. A resting palm while the
+    // stylus writes is tracked only: no ink, no pan, no erase. -----
 
     private static double ContactSize(TouchEventArgs e, UIElement relativeTo)
     {
@@ -1541,34 +2022,141 @@ public sealed partial class PageCanvas : FrameworkElement
         catch { return 0; } // board does not report contact size
     }
 
+    /// <summary>One finger begins ink/erase with the selected tool,
+    /// exactly like the stylus path (same stroke, same commit).</summary>
+    private void BeginTouchInk(Point pos, double contactSize, int touchId)
+    {
+        WritingStarted?.Invoke(this, EventArgs.Empty);
+        _touchWriting = true;
+        _touchWritingId = touchId;
+        _touchId = touchId;
+        if (Tool == ToolKind.Eraser)
+        {
+            _drag = DragMode.Erase;
+            _erasedThisDrag.Clear();
+            EraseAt(pos);
+            return;
+        }
+        bool snapped = Tool == ToolKind.Pen && TryBeginEdgeSnap(pos);
+        _snapSegment = snapped ? _snapSegment : null;
+        _liveStroke = NewStroke(snapped ? SnapToEdge(pos) : pos,
+                                InkDynamics.FingerPressure(contactSize));
+        _drag = DragMode.Draw;
+        BeginInkTracking(pos);
+        BeginLiveInk();
+    }
+
+    private void MoveTouchInk(Point pos, double contactSize)
+    {
+        if (_drag == DragMode.Erase)
+        {
+            EraseAt(pos);
+            return;
+        }
+        if (_drag != DragMode.Draw || _liveStroke == null) return;
+        var now = DateTime.UtcNow;
+        double elapsedMs = Math.Max(1.0,
+            (now - _lastInkAt).TotalMilliseconds);
+        _lastInkAt = now;
+        var effective = _snapSegment != null ? SnapToEdge(pos) : pos;
+        var target = ScreenToPage(effective);
+        var last = _liveStroke.Points[^1];
+        double pressure = DynamicPressure(
+            new InkPoint(target.X, target.Y),
+            InkDynamics.FingerPressure(contactSize), elapsedMs);
+        // Filter the target once (jitter), then subdivide the gap:
+        // touch reports far fewer samples than a stylus, and fast
+        // finger writing must not facet into straight chords.
+        var filtered = _snapSegment != null
+            ? new InkPoint(target.X, target.Y, pressure)
+            : InkSmoothing.FilterPoint(last,
+                  new InkPoint(target.X, target.Y, pressure));
+        double maxStep = Math.Clamp(3.0 / Math.Max(0.2, ViewScale),
+                                    0.8, 6.0);
+        foreach (var pt in InkDynamics.Subdivide(last, filtered, maxStep))
+        {
+            var l = _liveStroke.Points[^1];
+            if (Math.Abs(pt.X - l.X) + Math.Abs(pt.Y - l.Y) > 0.12)
+                _liveStroke.Points.Add(pt);
+        }
+        AppendLiveInk(); // O(new samples), never a full redraw
+    }
+
+    private void EndTouchInk()
+    {
+        _touchWriting = false;
+        _touchWritingId = null;
+        if (_drag == DragMode.Draw)
+            FinishLiveStroke();
+        else if (_drag == DragMode.Erase)
+        {
+            if (_erasedThisDrag.Count > 0)
+                StrokesErased?.Invoke(new List<Stroke>(_erasedThisDrag));
+            _erasedThisDrag.Clear();
+            InvalidateVisual();
+        }
+        _drag = DragMode.None;
+        _snapSegment = null;
+    }
+
     protected override void OnTouchDown(TouchEventArgs e)
     {
         // Always track contacts, even while the stylus is down: if the
         // stylus lifts mid-rub the hand is already known. Handled=true
-        // prevents mouse promotion, so a finger never draws stray ink
-        // with the pen tool.
+        // prevents mouse promotion; finger ink is handled explicitly
+        // here so it can never double-draw through promotion.
         _inertiaTimer.Stop();
         var pos = e.GetTouchPoint(this).Position;
-        _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
+        if (EyedropperArmed)
+        {
+            TryEyedropperPick(pos);
+            e.Handled = true;
+            return;
+        }
+        double contactSize = ContactSize(e, this);
+        _touches[e.TouchDevice.Id] = (pos, contactSize);
         e.TouchDevice.Capture(this);
         e.Handled = true;
+
+        // Resting palm/fingers while the stylus writes: track only.
+        // No ink, no pan, no erase — the writing hand is safe.
+        if (StylusWriting) return;
+
+        // Second contact while finger-writing: the hand is landing to
+        // rub. Discard the partial stroke; the duster takes over.
+        if (_touchWriting && _touches.Count > 1) CancelTouchInk();
 
         if (TryStartPalmErase()) return;
         if (_palm.IsCandidate || _touches.Count > 1)
         {
-            // Second finger / palm candidate: stop panning and undo the
-            // small pan the first finger made, so the page does not jump
-            // while the teacher starts rubbing.
+            // Rub candidate forming: stop panning and undo the small
+            // pan the first finger made, so the page does not jump
+            // while the teacher starts rubbing. (Only when a pan was
+            // actually in progress — never restore a stale offset.)
+            bool wasPanning = _touchId != null && !_touchWriting &&
+                              !_touchEditing;
             _touchId = null;
             _touchVelocity = new Vector(0, 0);
-            if (ViewOffset != _touchStartOffset)
+            if (wasPanning && ViewOffset != _touchStartOffset)
             {
                 ViewOffset = _touchStartOffset;
                 NotifyViewChanged();
             }
             return;
         }
-        if (_touches.Count == 1 && Tool is ToolKind.Pointer or ToolKind.Select
+        if (_touches.Count != 1) return;
+
+        var action = FingerLogic.Decide(Tool, _touches.Count,
+                                        StylusWriting, PageSwapPending);
+        if (action == FingerAction.Edit && Tool == ToolKind.Lasso)
+        {
+            WritingStarted?.Invoke(this, EventArgs.Empty);
+            BeginLasso(pos);
+            _touchEditing = true;
+            _touchId = e.TouchDevice.Id;
+            return;
+        }
+        if (Tool is ToolKind.Pointer or ToolKind.Select
                 && !PageSwapPending && TryBeginShapeEdit(pos))
         {
             // Finger on a shape: select + move/resize/rotate it.
@@ -1576,18 +2164,21 @@ public sealed partial class PageCanvas : FrameworkElement
             _touchId = e.TouchDevice.Id;
             return;
         }
-        if (_touches.Count == 1)
+        if (action == FingerAction.Ink &&
+            ActiveGeoTool == GeoToolKind.None)
         {
-            // One finger: pan, exactly as before (never ink).
-            _touchId = e.TouchDevice.Id;
-            _touchLast = pos;
-            _touchStart = pos;
-            _touchStartOffset = ViewOffset;
-            _touchStartAt = DateTime.UtcNow;
-            _touchSwipeFired = false;
-            _touchLastAt = DateTime.UtcNow;
-            _touchVelocity = new Vector(0, 0);
+            BeginTouchInk(pos, contactSize, e.TouchDevice.Id);
+            return;
         }
+        // Pointer (and shapes/laser): one finger pans/swipes.
+        _touchId = e.TouchDevice.Id;
+        _touchLast = pos;
+        _touchStart = pos;
+        _touchStartOffset = ViewOffset;
+        _touchStartAt = DateTime.UtcNow;
+        _touchSwipeFired = false;
+        _touchLastAt = DateTime.UtcNow;
+        _touchVelocity = new Vector(0, 0);
     }
 
     protected override void OnTouchMove(TouchEventArgs e)
@@ -1598,13 +2189,25 @@ public sealed partial class PageCanvas : FrameworkElement
             return;
         }
         var pos = e.GetTouchPoint(this).Position;
-        _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
+        double contactSize = ContactSize(e, this);
+        _touches[e.TouchDevice.Id] = (pos, contactSize);
         e.Handled = true;
 
-        if (_touchEditing) { SelectDragTo(pos); return; }
+        if (StylusWriting) return; // resting hand: tracked, inert
+        if (_touchEditing)
+        {
+            if (e.TouchDevice.Id == _touchId) SelectDragTo(pos);
+            return;
+        }
         if (_palmActive) { PalmEraseStep(); return; }
         if (TryStartPalmErase()) return;
-        if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming: no pan
+        if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming
+        if (_touchWriting)
+        {
+            if (e.TouchDevice.Id == _touchWritingId)
+                MoveTouchInk(pos, contactSize);
+            return;
+        }
         if (_touchId == null || e.TouchDevice.Id != _touchId) return;
         var now = DateTime.UtcNow;
         double dt = Math.Max(0.001, (now - _touchLastAt).TotalSeconds);
@@ -1640,11 +2243,28 @@ public sealed partial class PageCanvas : FrameworkElement
         _swipeGate.Lift();
         if (_touchEditing)
         {
+            if (e.TouchDevice.Id != _touchId)
+            {
+                _touches.Remove(e.TouchDevice.Id);
+                e.TouchDevice.Capture(null);
+                e.Handled = true;
+                return;
+            }
             _touchEditing = false;
             _touches.Remove(e.TouchDevice.Id);
             e.TouchDevice.Capture(null);
             EndSelectDrag();
             _touchId = null;
+            e.Handled = true;
+            return;
+        }
+        if (_touchWriting && e.TouchDevice.Id == _touchWritingId)
+        {
+            _touches.Remove(e.TouchDevice.Id);
+            e.TouchDevice.Capture(null);
+            EndTouchInk(); // commit finger ink like stylus ink
+            _touchId = null;
+            if (_touches.Count == 0) _palm.Lift();
             e.Handled = true;
             return;
         }
@@ -1664,7 +2284,8 @@ public sealed partial class PageCanvas : FrameworkElement
         if (!wasPan) { e.Handled = true; return; }
         _touchId = null;
         if (_touchSwipeFired) _touchVelocity = new Vector(0, 0);
-        if (_touchVelocity.Length > 60 && LockMode != MoveLock.Locked)
+        if (_touchVelocity.Length > 60 && LockMode != MoveLock.Locked &&
+            Tool == ToolKind.Pointer)
         {
             _inertiaVelocity = _touchVelocity;
             _inertiaTimer.Start();
@@ -1780,7 +2401,7 @@ public sealed partial class PageCanvas : FrameworkElement
             return new Stroke
             {
                 Color = HighlighterColor,
-                Width = 14,
+                Width = InkPalette.ClampHighlighterThickness(HighlighterThickness),
                 Opacity = 0.45,
                 PressureSensitive = false,
                 Points = { new InkPoint(p.X, p.Y, pressure) }
@@ -1794,6 +2415,7 @@ public sealed partial class PageCanvas : FrameworkElement
             Width = CurrentThickness * widthFactor,
             Opacity = opacity,
             PressureSensitive = pressureSensitive,
+            Pen = CurrentPenType,
             Points = { new InkPoint(p.X, p.Y, pressure) }
         };
     }

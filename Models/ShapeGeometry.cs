@@ -55,10 +55,47 @@ public static class ShapeGeometry
                 segs.AddRange(ArrowHead(a.X, a.Y, b.X, b.Y, HeadSize(s)));
                 break;
             case ShapeKind.Rectangle:
+            case ShapeKind.Square:
                 segs.Add(new Seg(minX, minY, maxX, minY));
                 segs.Add(new Seg(maxX, minY, maxX, maxY));
                 segs.Add(new Seg(maxX, maxY, minX, maxY));
                 segs.Add(new Seg(minX, maxY, minX, minY));
+                break;
+            case ShapeKind.Trapezoid:
+            {
+                // Isosceles trapezoid in the drag box: top edge is the
+                // middle half, base is the full box width.
+                double inset = (maxX - minX) / 4;
+                segs.Add(new Seg(minX + inset, minY, maxX - inset, minY));
+                segs.Add(new Seg(maxX - inset, minY, maxX, maxY));
+                segs.Add(new Seg(maxX, maxY, minX, maxY));
+                segs.Add(new Seg(minX, maxY, minX + inset, minY));
+                break;
+            }
+            case ShapeKind.DottedLine:
+            {
+                // Real dots as short segments with round caps in both
+                // renderers (screen + PDF export share Segments), so
+                // no dash-style API differences can break the look.
+                double len = Math.Sqrt((b.X - a.X) * (b.X - a.X) +
+                                       (b.Y - a.Y) * (b.Y - a.Y));
+                if (len < 0.01) { segs.Add(new Seg(a.X, a.Y, a.X, a.Y)); break; }
+                double ux = (b.X - a.X) / len, uy = (b.Y - a.Y) / len;
+                double dot = Math.Max(0.6, s.Width * 0.7);
+                double step = Math.Max(4.5, s.Width * 3.0);
+                for (double t = 0; t <= len; t += step)
+                {
+                    double t2 = Math.Min(len, t + dot);
+                    segs.Add(new Seg(a.X + ux * t, a.Y + uy * t,
+                                     a.X + ux * t2, a.Y + uy * t2));
+                }
+                break;
+            }
+            case ShapeKind.Polyline:
+            case ShapeKind.Curve:
+                for (int i = 1; i < s.Points.Count; i++)
+                    segs.Add(new Seg(s.Points[i - 1].X, s.Points[i - 1].Y,
+                                     s.Points[i].X, s.Points[i].Y));
                 break;
             case ShapeKind.Triangle:
             {
@@ -145,13 +182,16 @@ public static class ShapeGeometry
         {
             case ShapeKind.Line:
             case ShapeKind.Arrow:
+            case ShapeKind.DottedLine:
             {
                 double len = Math.Sqrt(dx * dx + dy * dy);
                 double snapped = Math.Round(Math.Atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
                 return new InkPoint(start.X + len * Math.Cos(snapped), start.Y + len * Math.Sin(snapped), end.P);
             }
             case ShapeKind.Circle:
-                return end; // already circular by construction
+            case ShapeKind.Polyline:
+            case ShapeKind.Curve:
+                return end; // circular / free path by construction
             default:
             {
                 double side = Math.Max(Math.Abs(dx), Math.Abs(dy));
@@ -199,7 +239,8 @@ public static class ShapeGeometry
     public static bool HitTest(Stroke s, double x, double y, double tolerancePt)
     {
         if (DistanceToOutline(s, x, y) <= tolerancePt + s.Width / 2) return true;
-        if (s.Kind is ShapeKind.Rectangle or ShapeKind.Ellipse or ShapeKind.Circle
+        if (s.Kind is ShapeKind.Rectangle or ShapeKind.Square or ShapeKind.Trapezoid
+                or ShapeKind.Ellipse or ShapeKind.Circle
                 or ShapeKind.Triangle or ShapeKind.RightTriangle)
         {
             var b = Bounds(s);

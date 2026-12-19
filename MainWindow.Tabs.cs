@@ -1,0 +1,515 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Win32;
+using AhsAnnotate.Models;
+using AhsAnnotate.Services;
+
+namespace AhsAnnotate;
+
+/// <summary>
+/// Document tabs (v0.4.0) + raw/editable .ahsa project files.
+///
+/// Each tab owns its document, page sequence, ink, current page,
+/// undo/redo stacks and view (zoom + pan). The MainWindow fields
+/// (_doc/_pages/_strokes/_page/_undo/_redo) always mirror the ACTIVE
+/// tab, so all existing single-document code (rendering, export,
+/// autosave, page ops) works unchanged; switching tabs captures the
+/// outgoing tab's state and loads the incoming one's. The tab bar
+/// shows in windowed mode only — fullscreen shows just the active
+/// tab, exiting fullscreen brings the bar back to switch tabs.
+/// Library open adds a tab or activates the existing one.
+/// </summary>
+public partial class MainWindow
+{
+    private sealed class DocumentTab
+    {
+        public required OpenDocument Doc { get; set; }
+        public List<PageEntry> Pages { get; set; } = new();
+        public List<Stroke> Strokes { get; set; } = new();
+        public int Page { get; set; }
+        public Stack<UndoEntry> Undo { get; set; } = new();
+        public Stack<UndoEntry> Redo { get; set; } = new();
+        public LibraryEntry? Entry { get; set; }
+        /// <summary>.ahsa path when this tab came from / was saved as a
+        /// project (Ctrl+S then saves straight back to it).</summary>
+        public string? ProjectPath { get; set; }
+        /// <summary>Original source file name (project manifest).</summary>
+        public string SourceName { get; set; } = "";
+        public double ViewScale { get; set; }
+        public Point ViewOffset { get; set; }
+        public bool HasView { get; set; }
+        public ViewMode Mode { get; set; } = ViewMode.FitWidth;
+
+        public string Key => TabLogic.KeyFor(
+            ProjectPath != null && Entry == null
+                ? ProjectPath
+                : Doc.SourcePath);
+        public bool IsProject => ProjectPath != null && Entry == null;
+    }
+
+    private readonly List<DocumentTab> _tabs = new();
+    private DocumentTab? _activeTab;
+    private (double Scale, Point Offset)? _pendingTabView;
+
+    // ----- Tab state capture / load -----
+
+    /// <summary>Snapshots the active fields into the active tab.</summary>
+    private void CaptureActiveTab()
+    {
+        if (_activeTab == null || _doc == null) return;
+        _activeTab.Doc = _doc;
+        _activeTab.Pages = _pages;
+        _activeTab.Strokes = _strokes;
+        _activeTab.Page = _page;
+        _activeTab.Undo = _undo;
+        _activeTab.Redo = _redo;
+        _activeTab.Entry = _activeEntry;
+        _activeTab.ViewScale = Canvas.ViewScale;
+        _activeTab.ViewOffset = Canvas.ViewOffset;
+        _activeTab.HasView = true;
+        _activeTab.Mode = _mode;
+    }
+
+    private void LoadTabFields(DocumentTab tab)
+    {
+        _doc = tab.Doc;
+        _pages = tab.Pages;
+        _strokes = tab.Strokes;
+        _page = Math.Clamp(tab.Page, 0, Math.Max(0, _pages.Count - 1));
+        _undo = tab.Undo;
+        _redo = tab.Redo;
+        _activeEntry = tab.Entry;
+        _mode = tab.Mode;
+    }
+
+    private DocumentTab? FindTabFor(string path)
+    {
+        int index = TabLogic.FindTab(
+            _tabs.Select(t => t.Key).ToList(), path);
+        return index >= 0 ? _tabs[index] : null;
+    }
+
+    /// <summary>Switches to an already-open tab: autosaves the
+    /// outgoing document, restores the incoming tab's page, ink,
+    /// undo history and exact zoom/position.</summary>
+    private async Task ActivateTabAsync(DocumentTab tab)
+    {
+        if (_closing) return;
+        if (ReferenceEquals(tab, _activeTab) && _doc != null)
+        {
+            RefreshTabBar();
+            return;
+        }
+        SaveCurrentSync(); // outgoing ink is safe before the switch
+        CaptureActiveTab();
+        _activeTab = tab;
+        LoadTabFields(tab);
+        ClearRenderCache(); // cache belongs to the outgoing document
+        _thumbCts?.Cancel();
+        _thumbsLoaded = false;
+
+        FileChip.Text = tab.Doc.DisplayName;
+        Title = tab.Doc.DisplayName + " — AhsAnnotate";
+        StartScreen.Visibility = Visibility.Collapsed;
+        CloseFileBtn.Visibility = Visibility.Visible;
+        UpdateDocButtons();
+        ThumbsPanel.Visibility = Visibility.Collapsed;
+        ClosePopovers();
+        BuildThumbnails();
+        UpdatePageUi();
+        UpdateUndoButtons();
+        UpdateSegButtons();
+        SyncLibrarySelection();
+        RefreshTabBar();
+
+        // Restore this tab's exact view at bitmap-swap time; a tab
+        // never viewed yet gets Fit Width once (first-open rule).
+        _pendingTabView = tab.HasView
+            ? (tab.ViewScale, tab.ViewOffset) : null;
+        _fitWidthOnNextSwap = !tab.HasView;
+        Canvas.PageSwapPending = true;
+        await RenderCurrentPageAsync();
+        if (_pendingTabView is { } pending)
+        {
+            // Swap already happened without consuming it (cached page):
+            // apply now so the tab still lands where it was left.
+            _pendingTabView = null;
+            _applyingFit = true;
+            Canvas.RestoreView(pending.Scale, pending.Offset);
+            _applyingFit = false;
+            UpdateSegButtons();
+        }
+        SaveSession();
+    }
+
+    private void UpdateDocButtons()
+    {
+        bool open = _doc != null;
+        ExportPdfBtn.IsEnabled = open;
+        ExportPngBtn.IsEnabled = open;
+        if (AddPageBtn != null) AddPageBtn.IsEnabled = open;
+        if (DeletePageBtn != null) DeletePageBtn.IsEnabled = open;
+        if (AddPageToolbarBtn != null) AddPageToolbarBtn.IsEnabled = open;
+        if (SaveProjectBtn != null) SaveProjectBtn.IsEnabled = open;
+    }
+
+    /// <summary>Closes one tab (autosaved first; the file/project on
+    /// disk and the library entry are untouched). Closing the active
+    /// tab activates its neighbour; closing the last tab returns to
+    /// the start screen — single-document behaviour intact.</summary>
+    private async Task CloseTabAsync(DocumentTab tab)
+    {
+        int index = _tabs.IndexOf(tab);
+        if (index < 0) return;
+        bool wasActive = ReferenceEquals(tab, _activeTab);
+        int countBefore = _tabs.Count;
+        if (wasActive)
+        {
+            SaveCurrentSync();
+            CaptureActiveTab();
+        }
+        else
+        {
+            AnnotationStore.Save(tab.Doc.SourcePath, tab.Strokes,
+                                 tab.Pages, tab.Doc.PageCount);
+        }
+        _tabs.Remove(tab);
+
+        if (!wasActive)
+        {
+            RefreshTabBar();
+            return;
+        }
+        _activeTab = null;
+        _autosaveTimer.Stop();
+        _renderTimer.Stop();
+        if (_tabs.Count > 0)
+        {
+            int target = TabLogic.ActiveAfterClose(index, index, countBefore);
+            await ActivateTabAsync(_tabs[Math.Clamp(target, 0,
+                                                     _tabs.Count - 1)]);
+            return;
+        }
+        // Last tab closed: exactly the old Close-file behaviour.
+        if (_fullscreen) ToggleFullscreen();
+        _renderCts?.Cancel();
+        _prefetchCts?.Cancel();
+        _activeEntry = null;
+        _page = 0;
+        _doc = null;
+        _pages = new List<PageEntry>();
+        _strokes = new List<Stroke>();
+        _undo = new Stack<UndoEntry>();
+        _redo = new Stack<UndoEntry>();
+        UpdateUndoButtons();
+        ShowStartScreen();
+        if (_library.Count > 0)
+            LibraryPanel.Visibility = Visibility.Visible;
+        SaveSession();
+    }
+
+    private void CycleTab(int direction)
+    {
+        if (_tabs.Count < 2 || _activeTab == null) return;
+        int index = _tabs.IndexOf(_activeTab);
+        int next = ((index + direction) % _tabs.Count + _tabs.Count)
+                   % _tabs.Count;
+        _ = ActivateTabAsync(_tabs[next]);
+    }
+
+    // ----- Tab bar UI -----
+
+    /// <summary>Rebuilds the tab strip. Visible in windowed mode
+    /// whenever at least one document is open; fullscreen hides it
+    /// (only the active tab shows there).</summary>
+    private void RefreshTabBar()
+    {
+        if (TabBar == null || TabStrip == null) return;
+        TabBar.Visibility = _tabs.Count > 0 && !_fullscreen
+            ? Visibility.Visible : Visibility.Collapsed;
+        TabStrip.Children.Clear();
+        foreach (var tab in _tabs)
+        {
+            var captured = tab;
+            bool active = ReferenceEquals(tab, _activeTab);
+            var title = new Button
+            {
+                Style = (Style)Application.Current.Resources[
+                    active ? "AccentButton" : "LabelButton"],
+                Content = TabLogic.TitleFor(tab.Doc.DisplayName,
+                                            tab.IsProject),
+                ToolTip = tab.IsProject
+                    ? tab.ProjectPath + "\nAhsAnnotate project — annotations stay editable"
+                    : tab.Doc.SourcePath,
+                Margin = new Thickness(0, 0, 2, 0),
+                Padding = new Thickness(12, 6, 8, 6),
+                FontSize = 12.5,
+            };
+            title.Click += async (_, _) => await ActivateTabAsync(captured);
+            var close = new Button
+            {
+                Style = (Style)Application.Current.Resources["LabelButton"],
+                Content = "✕",
+                FontSize = 11,
+                Padding = new Thickness(6, 6, 8, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Close tab (annotations autosaved)",
+            };
+            close.Click += async (_, _) => await CloseTabAsync(captured);
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            panel.Children.Add(title);
+            panel.Children.Add(close);
+            panel.PreviewMouseDown += async (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                {
+                    e.Handled = true;
+                    await CloseTabAsync(captured);
+                }
+            };
+            TabStrip.Children.Add(panel);
+        }
+    }
+
+    private void TabPlus_Click(object sender, RoutedEventArgs e) =>
+        Open_Click(sender, e);
+
+    // ----- Project file (.ahsa): save / open -----
+
+    private void SaveProject_Click(object sender, RoutedEventArgs e) =>
+        _ = SaveProjectAsync(saveAs: false);
+
+    private void SaveProjectAs_Click(object sender, RoutedEventArgs e) =>
+        _ = SaveProjectAsync(saveAs: true);
+
+    /// <summary>
+    /// Saves the active tab as a raw/editable .ahsa project: embedded
+    /// source document + page sequence + ink + page images. Ctrl+S
+    /// saves straight back to the project path when there is one;
+    /// otherwise (or Ctrl+Shift+S) a save dialog asks where.
+    /// </summary>
+    private async Task SaveProjectAsync(bool saveAs)
+    {
+        if (_doc == null || _activeTab == null) return;
+        string? path = !saveAs ? _activeTab.ProjectPath : null;
+        if (path == null)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "Save editable project (.ahsa)",
+                Filter = "AhsAnnotate project|*.ahsa",
+                FileName = Path.GetFileNameWithoutExtension(
+                               _doc.DisplayName) + ProjectFile.Extension,
+                DefaultExt = ProjectFile.Extension,
+                AddExtension = true,
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            path = dialog.FileName;
+        }
+
+        var doc = _doc;
+        var tab = _activeTab;
+        var pages = _pages.Select(p => p.Clone()).ToList();
+        var strokes = _strokes.Select(s => s.Clone()).ToList();
+        int currentPage = _page;
+        double viewScale = Canvas.ViewScale;
+        var viewOffset = Canvas.ViewOffset;
+        SetBusy(true, "Saving project...");
+        try
+        {
+            var warnings = await Task.Run(() =>
+            {
+                var images = new Dictionary<string, byte[]>();
+                var missing = new List<string>();
+                foreach (var entry in pages.Where(p => p.IsImagePage))
+                {
+                    string? imagePath =
+                        AnnotationStore.PageImagePath(doc.SourcePath, entry);
+                    if (imagePath != null && File.Exists(imagePath))
+                        images[Path.GetFileName(entry.ImageFile!)] =
+                            File.ReadAllBytes(imagePath);
+                    else
+                        missing.Add(entry.ImageFile ?? entry.Id);
+                }
+                byte[] documentBytes = doc.IsImage
+                    ? doc.ImageBytes ?? Array.Empty<byte>()
+                    : doc.PdfBytes ?? Array.Empty<byte>();
+                if (documentBytes.Length == 0)
+                    throw new InvalidDataException(
+                        "The source document bytes are unavailable.");
+                ProjectFile.Save(path, new ProjectData
+                {
+                    Manifest = new ProjectManifest
+                    {
+                        AppVersion = typeof(MainWindow).Assembly
+                            .GetName().Version?.ToString(3) ?? "",
+                        DisplayName = doc.DisplayName,
+                        SourceName = string.IsNullOrWhiteSpace(tab.SourceName)
+                            ? doc.DisplayName : tab.SourceName,
+                        SourceKind = doc.IsImage ? "image" : "pdf",
+                        SourceExtension = doc.IsImage
+                            ? Path.GetExtension(
+                                  string.IsNullOrWhiteSpace(tab.SourceName)
+                                      ? doc.DisplayName : tab.SourceName)
+                            : ".pdf",
+                        CurrentPage = currentPage,
+                        ViewScale = viewScale,
+                        ViewOffsetX = viewOffset.X,
+                        ViewOffsetY = viewOffset.Y,
+                    },
+                    DocumentBytes = documentBytes,
+                    Pages = pages,
+                    Strokes = strokes,
+                    PageImages = images,
+                });
+                return missing;
+            });
+            tab.ProjectPath = path;
+            if (string.IsNullOrWhiteSpace(tab.SourceName))
+                tab.SourceName = doc.DisplayName;
+            RefreshTabBar();
+            if (warnings.Count > 0)
+                MessageBox.Show(this,
+                    "Project saved, but these page images were missing " +
+                    "and could not be embedded:\n" +
+                    string.Join("\n", warnings),
+                    "AhsAnnotate", MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Append(ex, "SaveProjectAsync");
+            MessageBox.Show(this, "Project save failed.\n\n" + ex.Message,
+                "AhsAnnotate", MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally { SetBusy(false); }
+    }
+
+    private void OpenProject_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Open AhsAnnotate project (.ahsa)",
+            Filter = "AhsAnnotate project|*.ahsa|All files|*.*",
+        };
+        if (dialog.ShowDialog(this) == true)
+            _ = OpenProjectAsync(dialog.FileName);
+    }
+
+    /// <summary>
+    /// Opens a .ahsa project as a new tab (or activates its existing
+    /// tab): embedded document, page sequence and re-editable ink
+    /// restored, page images extracted beside the autosave, exact
+    /// page/view from the manifest. A newer autosave for the same
+    /// project file (edits after the last Save Project) wins over
+    /// the embedded annotations, like crash recovery for PDFs.
+    /// </summary>
+    internal async Task OpenProjectAsync(string path)
+    {
+        if (_closing || string.IsNullOrWhiteSpace(path)) return;
+        string full = Path.GetFullPath(path);
+        if (FindTabFor(full) is { } existing)
+        {
+            await ActivateTabAsync(existing);
+            return;
+        }
+        SaveCurrentSync();
+        SetBusy(true, "Opening project...");
+        try
+        {
+            var (doc, data) = await Task.Run(() =>
+            {
+                OpenDocument? opened = null;
+                var project = ProjectFile.Load(full, (manifest, bytes) =>
+                {
+                    string display = string.IsNullOrWhiteSpace(
+                                         manifest.DisplayName)
+                        ? Path.GetFileName(full)
+                        : manifest.DisplayName;
+                    opened = manifest.SourceKind == "image"
+                        ? DocumentService.OpenImageBytes(full, bytes, display)
+                        : DocumentService.OpenPdf(full, bytes, display);
+                    return opened.OriginalSizes;
+                });
+                // Extract page images where the renderer/exporter
+                // already look for them (autosave page-images folder).
+                if (project.PageImages.Count > 0)
+                {
+                    string dir = AnnotationStore.PageImagesDir(full);
+                    Directory.CreateDirectory(dir);
+                    foreach (var (name, bytes) in project.PageImages)
+                    {
+                        string target = Path.Combine(
+                            dir, Path.GetFileName(name));
+                        string tmp = target + ".tmp";
+                        File.WriteAllBytes(tmp, bytes);
+                        File.Move(tmp, target, overwrite: true);
+                    }
+                }
+                // Newer autosave (unsaved edits) wins over embedded ink.
+                if (AnnotationStore.HasAutosaveFile(full))
+                {
+                    var autosave = AnnotationStore.LoadDocument(
+                        full, opened!.OriginalSizes);
+                    project = new ProjectData
+                    {
+                        Manifest = project.Manifest,
+                        DocumentBytes = project.DocumentBytes,
+                        Pages = autosave.Pages,
+                        Strokes = autosave.Strokes,
+                        PageImages = project.PageImages,
+                        Warnings = project.Warnings,
+                    };
+                }
+                return (opened!, project);
+            });
+
+            CaptureActiveTab();
+            var tab = new DocumentTab
+            {
+                Doc = doc,
+                Pages = data.Pages,
+                Strokes = data.Strokes,
+                Page = Math.Clamp(data.Manifest.CurrentPage, 0,
+                                  Math.Max(0, data.Pages.Count - 1)),
+                Entry = null,
+                ProjectPath = full,
+                SourceName = string.IsNullOrWhiteSpace(
+                                 data.Manifest.SourceName)
+                    ? doc.DisplayName : data.Manifest.SourceName,
+                ViewScale = data.Manifest.ViewScale,
+                ViewOffset = new Point(data.Manifest.ViewOffsetX,
+                                       data.Manifest.ViewOffsetY),
+                HasView = data.Manifest.ViewScale > 0,
+                Mode = data.Manifest.ViewScale > 0
+                    ? ViewMode.Free : ViewMode.FitWidth,
+            };
+            _tabs.Add(tab);
+            _activeTab = null; // force full activation path below
+            await ActivateTabAsync(tab);
+            if (data.Warnings.Count > 0)
+                MessageBox.Show(this,
+                    "Project opened with notes:\n" +
+                    string.Join("\n", data.Warnings),
+                    "AhsAnnotate", MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Append(ex, "OpenProjectAsync");
+            if (!_closing)
+                MessageBox.Show(this,
+                    "Could not open this project.\n\n" + ex.Message,
+                    "AhsAnnotate", MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+        }
+        finally { SetBusy(false); }
+    }
+}
