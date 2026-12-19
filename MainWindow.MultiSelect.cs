@@ -370,9 +370,11 @@ public partial class MainWindow
         if (Canvas.SelectionScreenBounds() is not { } b) return;
         double scale = _uiScale > 0 ? _uiScale : 1;
         double w = 54 * scale, h = 142 * scale;
+        // Hug the shape: 2 DIP gap from its right edge, top-aligned
+        // with its top corner (teacher: not far from the shape).
         var (x, y) = ChromeLogic.SelectionActionsPosition(
             b.Left, b.Top, b.Right, w, h,
-            Stage.ActualWidth, Stage.ActualHeight);
+            Stage.ActualWidth, Stage.ActualHeight, gap: 2);
         SelectionBar.Margin = new Thickness(x / scale, y / scale, 0, 0);
     }
 

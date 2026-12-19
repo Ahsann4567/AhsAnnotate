@@ -29,7 +29,7 @@ public static class ChromeLogic
     public static (double X, double Y) SelectionActionsPosition(
         double shapeLeft, double shapeTop, double shapeRight,
         double actionsW, double actionsH, double stageW, double stageH,
-        double gap = 10)
+        double gap = 2)
     {
         double x = shapeRight + gap;
         if (x + actionsW > stageW - 4)
@@ -145,14 +145,12 @@ public static class ChromeLogic
     }
 
     /// <summary>
-    /// Pointer-tool slide swipe (teacher's rule: ডানে দিলে ডানে,
-    /// বামে দিলে বামে — swipe/drag right goes to the next slide,
-    /// left to the previous). Returns +1 (next), -1 (previous) or 0
-    /// (not a swipe). A swipe must travel at least 56 DIP, be clearly
-    /// horizontal (|dx| >= 1.35|dy|, so vertical Fit Width scrolling
-    /// never changes slides), and be either long (110+ DIP) or quick
-    /// (260+ DIP/s flick). One call = one slide; the caller fires once
-    /// per press.
+    /// Pointer-tool slide swipe, natural page-turn direction
+    /// (teacher's correction): swipe right-to-left (dx &lt; 0) =
+    /// NEXT slide in sequence, left-to-right = PREVIOUS, exactly
+    /// like turning a page / phone gallery. Returns +1 (next),
+    /// -1 (previous) or 0 (not a swipe). Must travel 56+ DIP, be
+    /// clearly horizontal, and be long (110+) or a quick flick.
     /// </summary>
     public static int SwipeSlideDirection(double dx, double dy, double elapsedMs)
     {
@@ -161,11 +159,42 @@ public static class ChromeLogic
         if (ax < ay * 1.35) return 0;
         double velocity = ax / Math.Max(1, elapsedMs) * 1000;
         if (ax < 110 && velocity < 260) return 0;
-        return dx > 0 ? 1 : -1;
+        return dx < 0 ? 1 : -1;
     }
+
+    /// <summary>Pen thickness presets: small / medium / large circles.</summary>
+    public static readonly double[] ThicknessPresets = { 1.8, 3.0, 5.0 };
 
     /// <summary>Clock text from Windows system time, 12-hour with
     /// seconds, e.g. "5:18:42 PM" (teacher confirmed: keep format).</summary>
     public static string FormatClock(DateTime now) =>
         now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// One-slide-per-swipe gate: after a swipe fires, no further swipe
+/// is accepted until the finger/mouse lifts AND a short cooldown
+/// passes. Stops one board swipe jumping 2-3 slides when mouse,
+/// stylus and touch paths overlap or the drag continues after the
+/// page change. Pure/time-injected for headless tests.
+/// </summary>
+public sealed class SwipeGate
+{
+    public const double CooldownMs = 650;
+    private double _lastFireMs = double.NegativeInfinity;
+    private bool _liftedSinceFire = true;
+
+    /// <summary>True (and locks) when this swipe may change the slide.</summary>
+    public bool TryFire(double nowMs)
+    {
+        if (!_liftedSinceFire) return false;
+        if (nowMs - _lastFireMs < CooldownMs) return false;
+        _lastFireMs = nowMs;
+        _liftedSinceFire = false;
+        return true;
+    }
+
+    /// <summary>Finger/mouse lifted: next gesture may swipe again
+    /// (still subject to the cooldown).</summary>
+    public void Lift() => _liftedSinceFire = true;
 }

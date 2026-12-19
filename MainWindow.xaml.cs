@@ -117,8 +117,7 @@ public partial class MainWindow : Window
         PenTypePanel ??= FindName("PenTypePanel") as System.Windows.Controls.Primitives.UniformGrid;
         ShapePanel ??= FindName("ShapePanel") as System.Windows.Controls.Primitives.UniformGrid;
         ThicknessPanel ??= FindName("ThicknessPanel") as StackPanel;
-        ThickSlider ??= FindName("ThickSlider") as Slider;
-        ThickValue ??= FindName("ThickValue") as TextBlock;
+        PenThicknessPanel ??= FindName("PenThicknessPanel") as StackPanel;
         ThumbsPanel ??= FindName("ThumbsPanel") as Border;
         LibraryPanel ??= FindName("LibraryPanel") as Border;
         GoToOverlay ??= FindName("GoToOverlay") as Border;
@@ -1111,6 +1110,7 @@ public partial class MainWindow : Window
             {
                 t.Stroke.Points = t.Before.Select(p => p.Clone()).ToList();
                 t.Stroke.Width = t.WidthBefore;
+                if (t.ColorBefore != null) t.Stroke.Color = t.ColorBefore;
             }
         _redo.Push(entry);
         RefreshCanvasStrokes();
@@ -1145,6 +1145,7 @@ public partial class MainWindow : Window
             {
                 t.Stroke.Points = t.After.Select(p => p.Clone()).ToList();
                 t.Stroke.Width = t.WidthAfter;
+                if (t.ColorAfter != null) t.Stroke.Color = t.ColorAfter;
             }
         _undo.Push(entry);
         RefreshCanvasStrokes();

@@ -10,7 +10,8 @@ namespace AhsAnnotate.Controls;
 
 /// <summary>Before/after snapshot of one stroke moved/scaled with the Select tool (for undo).</summary>
 public sealed record TransformItem(Stroke Stroke, List<InkPoint> Before, double WidthBefore,
-                                   List<InkPoint> After, double WidthAfter);
+                                   List<InkPoint> After, double WidthAfter,
+                                   string? ColorBefore = null, string? ColorAfter = null);
 
 /// <summary>
 /// Displays one page plus its ink and owns the view transform (scale + pan).
@@ -73,7 +74,7 @@ public sealed partial class PageCanvas : FrameworkElement
     private enum DragMode
     {
         None, PointerPan, MiddlePan, Draw, Erase, Shape,
-        SelectRect, SelectMove, SelectScale, RulerMove, RulerRotate, ProtractorMove, Laser
+        SelectRect, SelectMove, SelectScale, SelectRotate, RulerMove, RulerRotate, ProtractorMove, Laser
     }
 
     private DragMode _drag = DragMode.None;
@@ -81,6 +82,8 @@ public sealed partial class PageCanvas : FrameworkElement
     private bool _pointerMoved;
     private DateTime _downAt;
     private bool _swipeFired;
+    private readonly SwipeGate _swipeGate = new();
+    private static double NowMs => DateTime.UtcNow.Ticks / 10000.0;
     private Point _downPos;
     private Point _downOffset;
     private readonly List<Stroke> _erasedThisDrag = new();
@@ -91,8 +94,10 @@ public sealed partial class PageCanvas : FrameworkElement
     private Point _selectRectCurrent;     // page coords
     private Point _lastPagePos;
     private List<TransformItem>? _transformBefore;
-    private Point _scaleAnchor;           // page coords (selection top-left)
+    private Point _scaleAnchor;           // page coords (opposite corner)
     private double _scaleStartDist;
+    private Point _rotateCentre;          // page coords
+    private double _rotatePrevAngle;
 
     public IReadOnlyList<Stroke> SelectedStrokes => _selected;
     public bool HasSelection => _selected.Count > 0;
@@ -166,6 +171,7 @@ public sealed partial class PageCanvas : FrameworkElement
     private Point _touchStart;
     private DateTime _touchStartAt;
     private bool _touchSwipeFired;
+    private bool _touchEditing;
     private Vector _touchVelocity; // DIP per second
     private DateTime _touchLastAt;
     private bool _stylusDown;
@@ -514,9 +520,16 @@ public sealed partial class PageCanvas : FrameworkElement
             var rect = new Rect(p0.X - 6, p0.Y - 6, Math.Max(4, p1.X - p0.X + 12), Math.Max(4, p1.Y - p0.Y + 12));
             var pen = new Pen(accent, 1.6) { DashStyle = DashStyles.Dash };
             dc.DrawRectangle(null, pen, rect);
-            // Corner scale handle (bottom-right).
-            dc.DrawRectangle(Brushes.White, new Pen(accent, 1.6),
-                             new Rect(rect.Right - 9, rect.Bottom - 9, 18, 18));
+            // Corner resize handles (all four) + rotate handle above
+            // the top centre, Note-style shape editing.
+            foreach (var corner in new[] { rect.TopLeft, rect.TopRight,
+                                           rect.BottomLeft, rect.BottomRight })
+                dc.DrawRectangle(Brushes.White, new Pen(accent, 1.6),
+                    new Rect(corner.X - 8, corner.Y - 8, 16, 16));
+            var rot = new Point((rect.Left + rect.Right) / 2, rect.Top - 30);
+            dc.DrawLine(new Pen(accent, 1.4), new Point(rot.X, rect.Top), rot);
+            dc.DrawEllipse(Brushes.White, new Pen(accent, 1.6), rot, 10, 10);
+            dc.DrawEllipse(accent, null, rot, 3, 3);
         }
     }
 
@@ -903,6 +916,9 @@ public sealed partial class PageCanvas : FrameworkElement
             switch (Tool)
             {
                 case ToolKind.Pointer:
+                    // Click a shape/art to select + edit it (move,
+                    // resize, rotate); empty area swipes/scrolls.
+                    if (TryBeginShapeEdit(pos)) break;
                     _drag = DragMode.PointerPan;
                     break;
                 case ToolKind.Pen:
@@ -945,32 +961,213 @@ public sealed partial class PageCanvas : FrameworkElement
         e.Handled = true;
     }
 
+    /// <summary>Topmost stroke under the point (shapes first-class:
+    /// click selects for editing, Note-style).</summary>
+    private Stroke? HitStroke(Point screenPos)
+    {
+        var page = ScreenToPage(screenPos);
+        double tol = 14.0 / Math.Max(0.2, ViewScale);
+        for (int i = Strokes.Count - 1; i >= 0; i--)
+            if (ShapeGeometry.HitTest(Strokes[i], page.X, page.Y, tol))
+                return Strokes[i];
+        return null;
+    }
+
+    /// <summary>Handles/move for the current selection. Returns true
+    /// when the press grabbed a handle or the selection body.</summary>
+    private bool TryGrabSelection(Point pos)
+    {
+        if (SelectionBoundsPage() is not { } b) return false;
+        var page = ScreenToPage(pos);
+        var p0 = PageToScreen(b.MinX, b.MinY);
+        var p1 = PageToScreen(b.MaxX, b.MaxY);
+        var rect = new Rect(p0.X - 6, p0.Y - 6,
+            Math.Max(4, p1.X - p0.X + 12), Math.Max(4, p1.Y - p0.Y + 12));
+        // Rotate handle above top centre.
+        var rot = new Point((rect.Left + rect.Right) / 2, rect.Top - 30);
+        if ((pos - rot).Length <= 20)
+        {
+            _drag = DragMode.SelectRotate;
+            _rotateCentre = new Point((b.MinX + b.MaxX) / 2, (b.MinY + b.MaxY) / 2);
+            _rotatePrevAngle = Math.Atan2(page.Y - _rotateCentre.Y, page.X - _rotateCentre.X);
+            _transformBefore = SnapshotSelection();
+            _lastPagePos = page;
+            return true;
+        }
+        // Any corner resizes, anchored at the opposite corner.
+        var corners = new[]
+        {
+            (Screen: rect.TopLeft, Anchor: new Point(b.MaxX, b.MaxY)),
+            (Screen: rect.TopRight, Anchor: new Point(b.MinX, b.MaxY)),
+            (Screen: rect.BottomLeft, Anchor: new Point(b.MaxX, b.MinY)),
+            (Screen: rect.BottomRight, Anchor: new Point(b.MinX, b.MinY)),
+        };
+        foreach (var (screen, anchor) in corners)
+        {
+            if (Math.Abs(pos.X - screen.X) <= 20 && Math.Abs(pos.Y - screen.Y) <= 20)
+            {
+                _drag = DragMode.SelectScale;
+                _scaleAnchor = anchor;
+                _scaleStartDist = Math.Max(1, (page - _scaleAnchor).Length);
+                _transformBefore = SnapshotSelection();
+                _lastPagePos = page;
+                return true;
+            }
+        }
+        if (page.X >= b.MinX && page.X <= b.MaxX && page.Y >= b.MinY && page.Y <= b.MaxY)
+        {
+            _drag = DragMode.SelectMove;
+            _transformBefore = SnapshotSelection();
+            _lastPagePos = page;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Pointer click on a shape: select it and start editing
+    /// (drag moves). Returns false on empty area (swipe/scroll).</summary>
+    private bool TryBeginShapeEdit(Point pos)
+    {
+        if (TryGrabSelection(pos)) return true;
+        if (HitStroke(pos) is { } hit)
+        {
+            SetSelection(new[] { hit });
+            _drag = DragMode.SelectMove;
+            _transformBefore = SnapshotSelection();
+            _lastPagePos = ScreenToPage(pos);
+            return true;
+        }
+        if (_selected.Count > 0) ClearSelection();
+        return false;
+    }
+
+    /// <summary>Shared select-drag move (mouse + touch shape edit).</summary>
+    private void SelectDragTo(Point pos)
+    {
+        var page = ScreenToPage(pos);
+        switch (_drag)
+        {
+            case DragMode.SelectRect:
+                _selectRectCurrent = page;
+                break;
+            case DragMode.SelectMove:
+            {
+                double dx = page.X - _lastPagePos.X, dy = page.Y - _lastPagePos.Y;
+                _lastPagePos = page;
+                foreach (var stroke in _selected) ShapeGeometry.Translate(stroke, dx, dy);
+                MarkInkDirty();
+                SelectionChanged?.Invoke();
+                break;
+            }
+            case DragMode.SelectScale:
+            {
+                if (_transformBefore == null) return;
+                double factor = Math.Clamp((page - _scaleAnchor).Length / _scaleStartDist, 0.05, 20);
+                foreach (var item in _transformBefore)
+                {
+                    item.Stroke.Points = item.Before.Select(pt => pt.Clone()).ToList();
+                    ShapeGeometry.ScaleAbout(item.Stroke, _scaleAnchor.X, _scaleAnchor.Y, factor);
+                    item.Stroke.Width = Math.Max(0.25, item.WidthBefore * factor);
+                }
+                MarkInkDirty();
+                SelectionChanged?.Invoke();
+                break;
+            }
+            case DragMode.SelectRotate:
+            {
+                double angle = Math.Atan2(page.Y - _rotateCentre.Y, page.X - _rotateCentre.X);
+                double delta = angle - _rotatePrevAngle;
+                while (delta > Math.PI) delta -= 2 * Math.PI;
+                while (delta < -Math.PI) delta += 2 * Math.PI;
+                _rotatePrevAngle = angle;
+                foreach (var stroke in _selected)
+                    ShapeGeometry.RotateAbout(stroke, _rotateCentre.X, _rotateCentre.Y, delta);
+                MarkInkDirty();
+                SelectionChanged?.Invoke();
+                break;
+            }
+            default:
+                return;
+        }
+        InvalidateVisual();
+    }
+
+    /// <summary>Shared select-drag finish: box select or transform undo.</summary>
+    private void EndSelectDrag()
+    {
+        if (_drag == DragMode.SelectRect)
+        {
+            double minX = Math.Min(_selectRectStart.X, _selectRectCurrent.X);
+            double maxX = Math.Max(_selectRectStart.X, _selectRectCurrent.X);
+            double minY = Math.Min(_selectRectStart.Y, _selectRectCurrent.Y);
+            double maxY = Math.Max(_selectRectStart.Y, _selectRectCurrent.Y);
+            _selected.Clear();
+            if (maxX - minX > 2 || maxY - minY > 2)
+                _selected.AddRange(Strokes.Where(st =>
+                    ShapeGeometry.IntersectsRect(st, minX, minY, maxX, maxY)));
+            SelectionChanged?.Invoke();
+        }
+        else if (_transformBefore != null)
+        {
+            var items = _transformBefore
+                .Select(t => t with
+                {
+                    After = ShapeGeometry.SnapshotPoints(t.Stroke),
+                    WidthAfter = t.Stroke.Width
+                })
+                .Where(t => t.WidthBefore != t.WidthAfter ||
+                            t.Before.Zip(t.After).Any(pair =>
+                                pair.First.X != pair.Second.X ||
+                                pair.First.Y != pair.Second.Y))
+                .ToList();
+            if (items.Count > 0) SelectionTransformed?.Invoke(items);
+            _transformBefore = null;
+        }
+        _drag = DragMode.None;
+        InvalidateVisual();
+    }
+
     private void BeginSelect(Point pos)
     {
         var page = ScreenToPage(pos);
         _lastPagePos = page;
-
-        if (SelectionBoundsPage() is { } b)
+        if (TryGrabSelection(pos)) return;
+        // Click a shape to select + move it; drag empty area = box.
+        if (HitStroke(pos) is { } hit)
         {
-            var handle = PageToScreen(b.MaxX, b.MaxY);
-            if (Math.Abs(pos.X - handle.X) <= 18 && Math.Abs(pos.Y - handle.Y) <= 18)
-            {
-                _drag = DragMode.SelectScale;
-                _scaleAnchor = new Point(b.MinX, b.MinY);
-                _scaleStartDist = Math.Max(1, (page - _scaleAnchor).Length);
-                _transformBefore = SnapshotSelection();
-                return;
-            }
-            if (page.X >= b.MinX && page.X <= b.MaxX && page.Y >= b.MinY && page.Y <= b.MaxY)
-            {
-                _drag = DragMode.SelectMove;
-                _transformBefore = SnapshotSelection();
-                return;
-            }
+            SetSelection(new[] { hit });
+            _drag = DragMode.SelectMove;
+            _transformBefore = SnapshotSelection();
+            return;
         }
         _drag = DragMode.SelectRect;
         _selectRectStart = page;
         _selectRectCurrent = page;
+    }
+
+    /// <summary>Recolour / re-thickness the selection (shape edit via
+    /// colour dots + thickness circles). Returns undo items, or null
+    /// when nothing is selected / nothing changed.</summary>
+    public List<TransformItem>? ApplySelectionStyle(string? color, double? width)
+    {
+        if (_selected.Count == 0) return null;
+        var items = new List<TransformItem>();
+        foreach (var stroke in _selected)
+        {
+            string beforeColor = stroke.Color;
+            double beforeWidth = stroke.Width;
+            if (color != null) stroke.Color = color;
+            if (width != null) stroke.Width = Math.Max(0.25, width.Value);
+            if (stroke.Color != beforeColor || stroke.Width != beforeWidth)
+                items.Add(new TransformItem(stroke,
+                    ShapeGeometry.SnapshotPoints(stroke), beforeWidth,
+                    ShapeGeometry.SnapshotPoints(stroke), stroke.Width,
+                    beforeColor, stroke.Color));
+        }
+        if (items.Count == 0) return null;
+        MarkInkDirty();
+        InvalidateVisual();
+        return items;
     }
 
     private List<TransformItem> SnapshotSelection() =>
@@ -987,8 +1184,8 @@ public sealed partial class PageCanvas : FrameworkElement
         switch (_drag)
         {
             case DragMode.PointerPan:
-                // Pointer tool: horizontal swipe changes slide (right =
-                // next, left = previous), vertical drag scrolls the
+                // Pointer tool: horizontal swipe changes slide (right-to-left =
+                // next, left-to-right = previous, one per swipe), vertical drag scrolls the
                 // tall page. No click-zoom any more (teacher removed
                 // it); toolbar / Ctrl+wheel zoom remain.
                 if ((pos - _downPos).Length > 5) _pointerMoved = true;
@@ -997,7 +1194,7 @@ public sealed partial class PageCanvas : FrameworkElement
                     int dir = ChromeLogic.SwipeSlideDirection(
                         pos.X - _downPos.X, pos.Y - _downPos.Y,
                         (DateTime.UtcNow - _downAt).TotalMilliseconds);
-                    if (dir != 0)
+                    if (dir != 0 && _swipeGate.TryFire(NowMs))
                     {
                         _swipeFired = true;
                         ViewOffset = ClampedOffset(_downOffset);
@@ -1032,6 +1229,23 @@ public sealed partial class PageCanvas : FrameworkElement
                 _selectRectCurrent = ScreenToPage(pos);
                 InvalidateVisual();
                 return;
+            case DragMode.SelectRotate:
+            {
+                var page = ScreenToPage(pos);
+                double angle = Math.Atan2(page.Y - _rotateCentre.Y, page.X - _rotateCentre.X);
+                double delta = angle - _rotatePrevAngle;
+                // Normalise to [-pi, pi] so crossing the branch cut
+                // does not spin the shape a full turn.
+                while (delta > Math.PI) delta -= 2 * Math.PI;
+                while (delta < -Math.PI) delta += 2 * Math.PI;
+                _rotatePrevAngle = angle;
+                foreach (var stroke in _selected)
+                    ShapeGeometry.RotateAbout(stroke, _rotateCentre.X, _rotateCentre.Y, delta);
+                MarkInkDirty();
+                SelectionChanged?.Invoke();
+                InvalidateVisual();
+                return;
+            }
             case DragMode.SelectMove:
             {
                 var page = ScreenToPage(pos);
@@ -1124,6 +1338,7 @@ public sealed partial class PageCanvas : FrameworkElement
         base.OnMouseLeftButtonUp(e);
         var pos = e.GetPosition(this);
         ReleaseMouseCapture();
+        _swipeGate.Lift();
         if (GeometryMouseUp(pos))
         {
             e.Handled = true;
@@ -1177,6 +1392,7 @@ public sealed partial class PageCanvas : FrameworkElement
             }
             case DragMode.SelectMove:
             case DragMode.SelectScale:
+            case DragMode.SelectRotate:
                 if (_transformBefore != null)
                 {
                     var items = _transformBefore
@@ -1352,6 +1568,14 @@ public sealed partial class PageCanvas : FrameworkElement
             }
             return;
         }
+        if (_touches.Count == 1 && Tool is ToolKind.Pointer or ToolKind.Select
+                && !PageSwapPending && TryBeginShapeEdit(pos))
+        {
+            // Finger on a shape: select + move/resize/rotate it.
+            _touchEditing = true;
+            _touchId = e.TouchDevice.Id;
+            return;
+        }
         if (_touches.Count == 1)
         {
             // One finger: pan, exactly as before (never ink).
@@ -1377,6 +1601,7 @@ public sealed partial class PageCanvas : FrameworkElement
         _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
         e.Handled = true;
 
+        if (_touchEditing) { SelectDragTo(pos); return; }
         if (_palmActive) { PalmEraseStep(); return; }
         if (TryStartPalmErase()) return;
         if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming: no pan
@@ -1396,7 +1621,7 @@ public sealed partial class PageCanvas : FrameworkElement
                 int dir = ChromeLogic.SwipeSlideDirection(
                     pos.X - _touchStart.X, pos.Y - _touchStart.Y,
                     (now - _touchStartAt).TotalMilliseconds);
-                if (dir != 0)
+                if (dir != 0 && _swipeGate.TryFire(NowMs))
                 {
                     _touchSwipeFired = true;
                     _touchVelocity = new Vector(0, 0);
@@ -1412,6 +1637,17 @@ public sealed partial class PageCanvas : FrameworkElement
 
     protected override void OnTouchUp(TouchEventArgs e)
     {
+        _swipeGate.Lift();
+        if (_touchEditing)
+        {
+            _touchEditing = false;
+            _touches.Remove(e.TouchDevice.Id);
+            e.TouchDevice.Capture(null);
+            EndSelectDrag();
+            _touchId = null;
+            e.Handled = true;
+            return;
+        }
         bool wasPan = _touchId != null && e.TouchDevice.Id == _touchId;
         _touches.Remove(e.TouchDevice.Id);
         e.TouchDevice.Capture(null);

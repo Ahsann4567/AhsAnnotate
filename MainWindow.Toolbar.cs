@@ -18,7 +18,7 @@ public partial class MainWindow
     private static readonly string[] PaletteColors =
         { "#FFDC2626", "#FFEA580C", "#FFD97706", "#FF16A34A", "#FF0891B2",
           "#FF2563EB", "#FF7C3AED", "#FFDB2777", "#FF0F172A", "#FFFFFFFF" };
-    private static readonly double[] Thicknesses = { 1.8, 3.0, 5.0 };
+    private static readonly double[] Thicknesses = ChromeLogic.ThicknessPresets;
 
     private readonly List<(Button Button, string Color)> _colorDots = new();
     private readonly List<(Button Button, double Thickness)> _thicknessButtons = new();
@@ -49,27 +49,13 @@ public partial class MainWindow
         foreach (var color in PaletteColors)
             PopColorPanel?.Children.Add(MakeColorDot(color, 28));
 
+        // Thickness = three circles (small / medium / large), one tap,
+        // instant. Same control in the toolbar and the pen popover;
+        // the old slider (and its laggy binding round-trip) is gone.
         foreach (var thickness in Thicknesses)
         {
-            var line = new Border
-            {
-                Width = 16,
-                Height = thickness,
-                CornerRadius = new CornerRadius(thickness / 2),
-                Background = Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var button = new Button
-            {
-                Style = (Style)Resources["ToolButton"],
-                Width = 36,
-                Content = line,
-                ToolTip = $"Pen thickness {thickness:0.#}"
-            };
-            double captured = thickness;
-            button.Click += (_, _) => SetThickness(captured);
-            _thicknessButtons.Add((button, thickness));
-            ThicknessPanel?.Children.Add(button);
+            ThicknessPanel?.Children.Add(MakeThicknessCircle(thickness, 40));
+            PenThicknessPanel?.Children.Add(MakeThicknessCircle(thickness, 52));
         }
 
         foreach (var type in Enum.GetValues<PenType>())
@@ -160,8 +146,6 @@ public partial class MainWindow
         if (Canvas != null) Canvas.CurrentShape = _shape;
         UpdateShapeButtons();
 
-        if (ThickSlider != null) ThickSlider.Value = _thickness;
-        if (ThickValue != null) ThickValue.Text = _thickness.ToString("0.#");
         if (Canvas != null)
         {
             Canvas.CurrentColor = _color;
@@ -198,6 +182,29 @@ public partial class MainWindow
             RadialCanvas.MouseLeftButtonDown += (_, _) => ClosePopovers();
     }
 
+    private Button MakeThicknessCircle(double thickness, double buttonSize)
+    {
+        double dot = thickness switch { <= 2 => 8, <= 4 => 14, _ => 22 };
+        string name = thickness switch { <= 2 => "Small", <= 4 => "Medium", _ => "Large" };
+        var circle = new Ellipse
+        {
+            Width = dot, Height = dot, Fill = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Style = (Style)Resources["ToolButton"],
+            Width = buttonSize, Height = buttonSize,
+            Content = circle,
+            ToolTip = $"Pen thickness: {name}"
+        };
+        double captured = thickness;
+        button.Click += (_, _) => SetThickness(captured);
+        _thicknessButtons.Add((button, thickness));
+        return button;
+    }
+
     private Button MakeColorDot(string colorHex, double size)
     {
         var (a, r, g, b) = Services.ExportService.ParseColor(colorHex);
@@ -219,7 +226,8 @@ public partial class MainWindow
         };
         button.Click += (_, _) =>
         {
-            if (_tool is ToolKind.Pointer or ToolKind.Eraser or ToolKind.Select or ToolKind.Laser)
+            if ((_tool is ToolKind.Pointer or ToolKind.Eraser or ToolKind.Laser)
+                    && Canvas?.HasSelection != true)
                 SelectTool(ToolKind.Pen);
             SetInkColor(colorHex, pushRecent: true);
         };
@@ -247,9 +255,17 @@ public partial class MainWindow
     private void SetThickness(double thickness)
     {
         _thickness = thickness;
-        if (Canvas != null) Canvas.CurrentThickness = thickness;
-        ThickSlider.Value = thickness;
-        if (ThickValue != null) ThickValue.Text = thickness.ToString("0.#");
+        if (Canvas != null)
+        {
+            Canvas.CurrentThickness = thickness;
+            // Selected shape/art takes the new thickness too (edit).
+            if (Canvas.ApplySelectionStyle(null, thickness) is { } items)
+            {
+                PushUndo(new UndoEntry(new(), new(), items));
+                RefreshCanvasStrokes();
+                ScheduleAutosave();
+            }
+        }
         UpdateThicknessButtons();
     }
 
@@ -269,15 +285,6 @@ public partial class MainWindow
                 : (Brush)Application.Current.Resources["PanelAltBrush"];
             button.Foreground = Brushes.White;
         }
-    }
-
-    private void ThickSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!IsLoaded) return;
-        _thickness = e.NewValue;
-        if (Canvas != null) Canvas.CurrentThickness = e.NewValue;
-        if (ThickValue != null) ThickValue.Text = e.NewValue.ToString("0.#");
-        UpdateThicknessButtons();
     }
 
     // ----- Tools -----
@@ -453,6 +460,13 @@ public partial class MainWindow
         {
             _color = parsed;
             if (Canvas != null) Canvas.CurrentColor = parsed;
+        }
+        // Selected shape/art recolours with the dots/wheel (edit).
+        if (Canvas?.ApplySelectionStyle(parsed, null) is { } styleItems)
+        {
+            PushUndo(new UndoEntry(new(), new(), styleItems));
+            RefreshCanvasStrokes();
+            ScheduleAutosave();
         }
         if (pushRecent)
         {

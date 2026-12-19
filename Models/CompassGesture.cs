@@ -53,32 +53,38 @@ public static class CompassGesture
     }
 
     /// <summary>
-    /// Radius while dragging from the centre: follows the cursor distance
-    /// until the sweep is clearly under way, then locks. Returns the
-    /// radius to use and whether it is now locked.
+    /// Radius while dragging from the centre (Note-style handy):
+    /// the circle simply grows/shrinks with the finger distance for
+    /// the whole drag — no lock, no fiddling. Light low-pass so
+    /// board wobble does not make the circle jump, fast enough to
+    /// feel glued to the finger.
     /// </summary>
     public static (double RadiusPt, bool Locked) RadiusAfterMove(
         double currentRadiusPt, double cursorDistancePt, double sweepRad, bool locked)
     {
-        if (locked) return (currentRadiusPt, true);
-        bool lockNow = Math.Abs(sweepRad) >= RadiusLockSweepRad &&
-                       cursorDistancePt >= MinRadiusPt;
-        // Low-pass the radius while it is still adjustable so hand
-        // wobble on the board does not make the circle jump.
         double radius = currentRadiusPt <= 0
             ? cursorDistancePt
-            : currentRadiusPt + (cursorDistancePt - currentRadiusPt) * 0.45;
-        return (radius, lockNow);
+            : currentRadiusPt + (cursorDistancePt - currentRadiusPt) * 0.65;
+        return (radius, false);
     }
 
     /// <summary>Sweep snapped for drawing: near a full turn becomes
     /// exactly a full circle; a tiny sweep also means full circle
     /// (press, drag out, release = circle, the handy classroom move).</summary>
-    public static double SnapSweep(double sweepRad)
+    public static double SnapSweep(double sweepRad) => SnapSweep(sweepRad, arcMode: false);
+
+    /// <summary>
+    /// Sweep to draw. One-gesture compass (press centre, drag out,
+    /// release): a FULL circle unless the hand clearly swept around
+    /// (50°+), then that arc. Two-step sweep press: the swept arc,
+    /// snapping to full near a complete turn.
+    /// </summary>
+    public static double SnapSweep(double sweepRad, bool arcMode)
     {
         double abs = Math.Abs(sweepRad);
-        if (abs < 0.17 || abs > 2 * Math.PI - 0.21)
-            return sweepRad < 0 ? -2 * Math.PI : 2 * Math.PI;
+        double full = sweepRad < 0 ? -2 * Math.PI : 2 * Math.PI;
+        if (!arcMode && abs < 0.9) return full;      // drag out = circle
+        if (abs < 0.17 || abs > 2 * Math.PI - 0.21) return full;
         return sweepRad;
     }
 }

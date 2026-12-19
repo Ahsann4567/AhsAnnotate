@@ -478,7 +478,7 @@ public sealed partial class PageCanvas
                     PressureSensitive = false,
                     Points = GeometryMath.CompassArcPoints(
                         centre.X, centre.Y, _compassRadiusPt,
-                        _sweepStartAngle, CompassGesture.SnapSweep(_sweepAccumulated))
+                        _sweepStartAngle, CompassGesture.SnapSweep(_sweepAccumulated, arcMode: drag == GeoDrag.CompassSweep))
                 };
                 StrokeCompleted?.Invoke(stroke);
                 // Shape stays selected (handles + Duplicate bar):
@@ -760,11 +760,11 @@ public sealed partial class PageCanvas
         double radiusPt = dragging
             ? _compassRadiusPt
             : GeometryMath.Distance(centrePage.X, centrePage.Y, cursorPage.X, cursorPage.Y);
-        double pencilAngle = dragging
+        // Pencil point stays under the finger (circle grows with the
+        // drag); only the two-step sweep press tracks the arc end.
+        double pencilAngle = _geoDrag == GeoDrag.CompassSweep
             ? _sweepStartAngle + _sweepAccumulated
             : Math.Atan2(cursorPage.Y - centrePage.Y, cursorPage.X - centrePage.X);
-        if (dragging && !_compassSweepStarted)
-            pencilAngle = Math.Atan2(cursorPage.Y - centrePage.Y, cursorPage.X - centrePage.X);
         var pencilPage = new Point(
             centrePage.X + radiusPt * Math.Cos(pencilAngle),
             centrePage.Y + radiusPt * Math.Sin(pencilAngle));
@@ -782,7 +782,7 @@ public sealed partial class PageCanvas
                 EndLineCap = PenLineCap.Round,
                 DashStyle = null
             };
-            double sweep = CompassGesture.SnapSweep(_sweepAccumulated);
+            double sweep = CompassGesture.SnapSweep(_sweepAccumulated, arcMode: _geoDrag == GeoDrag.CompassSweep);
             var points = GeometryMath.CompassArcPoints(
                 centrePage.X, centrePage.Y, radiusPt,
                 dragging ? _sweepStartAngle : pencilAngle, sweep);

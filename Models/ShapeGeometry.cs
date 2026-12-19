@@ -182,6 +182,32 @@ public static class ShapeGeometry
         return factor;
     }
 
+    /// <summary>Rotate points about a centre by radians (shape edit).</summary>
+    public static void RotateAbout(Stroke s, double cx, double cy, double radians)
+    {
+        double cos = Math.Cos(radians), sin = Math.Sin(radians);
+        foreach (var p in s.Points)
+        {
+            double dx = p.X - cx, dy = p.Y - cy;
+            p.X = cx + dx * cos - dy * sin;
+            p.Y = cy + dx * sin + dy * cos;
+        }
+    }
+
+    /// <summary>Hit test for click-select: near the outline, or inside
+    /// a closed shape's bounds (rectangle/ellipse/circle/triangle).</summary>
+    public static bool HitTest(Stroke s, double x, double y, double tolerancePt)
+    {
+        if (DistanceToOutline(s, x, y) <= tolerancePt + s.Width / 2) return true;
+        if (s.Kind is ShapeKind.Rectangle or ShapeKind.Ellipse or ShapeKind.Circle
+                or ShapeKind.Triangle or ShapeKind.RightTriangle)
+        {
+            var b = Bounds(s);
+            return x >= b.MinX && x <= b.MaxX && y >= b.MinY && y <= b.MaxY;
+        }
+        return false;
+    }
+
     /// <summary>True if the stroke's bounds intersect the given page-space rectangle.</summary>
     public static bool IntersectsRect(Stroke s, double minX, double minY, double maxX, double maxY)
     {

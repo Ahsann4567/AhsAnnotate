@@ -49,7 +49,7 @@ public sealed class OutlinedText : FrameworkElement
         set => SetValue(ShadowProperty, value);
     }
 
-    private const double FontSize = 16;
+    private const double FontSize = 18; // +2pt per teacher
     private static readonly Typeface Face = new(
         new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Light, FontStretches.Normal);
 
