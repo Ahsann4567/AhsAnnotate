@@ -93,7 +93,7 @@ Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.PDF\shell\open\command"; Value
 Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "AhsAnnotate.PDF"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfopenwith
 ; .ahsa project "Open with" registration (per-user, same pattern).
 Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project"; ValueType: string; ValueName: ""; ValueData: "AhsAnnotate project (editable annotations)"; Flags: uninsdeletekey; Tasks: pdfopenwith
-Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0""; Flags: uninsdeletekey; Tasks: pdfopenwith
+Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Flags: uninsdeletekey; Tasks: pdfopenwith
 Root: HKCU; Subkey: "Software\Classes\AhsAnnotate.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: pdfopenwith
 Root: HKCU; Subkey: "Software\Classes\.ahsa\OpenWithProgids"; ValueType: string; ValueName: "AhsAnnotate.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: pdfopenwith
 
