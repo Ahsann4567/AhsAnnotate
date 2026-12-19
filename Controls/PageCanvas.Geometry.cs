@@ -1010,7 +1010,7 @@ public sealed partial class PageCanvas
         DrawSmallText(dc, is45 ? "45°" : "60°", new Point(16, c.Y + 10), textBrush, 12.5);
         DrawSmallText(dc, is45 ? "SET SQUARE 45°" : "SET SQUARE 60°",
             new Point(SetSquareLongLeg * 0.30, -16), textBrush, 10.5);
-        DrawSmallText(dc, "AhsAnnotate", new Point(SetSquareLongLeg * 0.30, -34),
+        DrawSmallText(dc, "AnyInk", new Point(SetSquareLongLeg * 0.30, -34),
             FrozenBrush(Color.FromArgb(150, 15, 23, 42)), 9);
 
         dc.Pop();

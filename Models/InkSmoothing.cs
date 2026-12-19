@@ -46,22 +46,152 @@ public static class InkSmoothing
         // 3) Midpoint quadratic smoothing: curve passes through segment
         //    midpoints with the raw samples as control points, sampled
         //    finely enough that exported polylines look like the screen.
+        //    Intentional sharp corners (direction change > ~55° on
+        //    real-length segments) are preserved, not rounded away:
+        //    intelligent beautification cleans the handwriting without
+        //    changing its character.
         var result = new List<InkPoint> { pts[0].Clone() };
         for (int i = 1; i < pts.Count - 1; i++)
-        {
-            var p0 = i == 1 ? pts[0] : Midpoint(pts[i - 1], pts[i]);
-            var p1 = pts[i];
-            var p2 = Midpoint(pts[i], pts[i + 1]);
-            double approxLen = Dist(p0, p1) + Dist(p1, p2);
-            int steps = Math.Clamp((int)Math.Ceiling(approxLen / 1.2), 2, 48);
-            for (int s = 1; s <= steps; s++)
-            {
-                double t = (double)s / steps;
-                result.Add(Quadratic(p0, p1, p2, t));
-            }
-        }
+            result.AddRange(SegmentSamples(
+                pts[i - 1], pts[i], pts[i + 1], isFirst: i == 1));
         result.Add(pts[^1].Clone());
         return result;
+    }
+
+    /// <summary>True when b is an intentional corner: the hand
+    /// changed direction sharply on segments long enough to be
+    /// deliberate (tiny jitter never counts).</summary>
+    public static bool IsSharpCorner(InkPoint a, InkPoint b, InkPoint c)
+    {
+        double v1x = b.X - a.X, v1y = b.Y - a.Y;
+        double v2x = c.X - b.X, v2y = c.Y - b.Y;
+        double l1 = Math.Sqrt(v1x * v1x + v1y * v1y);
+        double l2 = Math.Sqrt(v2x * v2x + v2y * v2y);
+        if (l1 < 2.5 || l2 < 2.5) return false;
+        double cos = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        return cos < 0.574; // direction change > ~55 degrees
+    }
+
+    /// <summary>
+    /// Samples of ONE midpoint-quadratic curve segment centred on b:
+    /// from midpoint(a,b) (or a itself for the first segment) through
+    /// control point b to midpoint(b,c), subdivided to ~1 pt steps so
+    /// sparse mouse samples become a curve, never a polygon. Sharp
+    /// corners sample as two straight runs through b. Excludes the
+    /// start point, includes the end point, so consecutive segments
+    /// join exactly. This is the SAME curve the committed stroke
+    /// uses, emitted incrementally while writing — live ink is
+    /// final-quality in real time, no jump on lift.
+    /// </summary>
+    public static List<InkPoint> SegmentSamples(
+        InkPoint a, InkPoint b, InkPoint c, bool isFirst)
+    {
+        var p0 = isFirst ? a : Midpoint(a, b);
+        var p2 = Midpoint(b, c);
+        var samples = new List<InkPoint>();
+        if (IsSharpCorner(a, b, c))
+        {
+            AddLineSamples(samples, p0, b);
+            AddLineSamples(samples, b, p2);
+            return samples;
+        }
+        double approxLen = Dist(p0, b) + Dist(b, p2);
+        int steps = Math.Clamp((int)Math.Ceiling(approxLen / 1.0), 2, 64);
+        for (int s = 1; s <= steps; s++)
+            samples.Add(Quadratic(p0, b, p2, (double)s / steps));
+        return samples;
+    }
+
+    /// <summary>Whole-stroke live smoothing (screen overlay, where
+    /// the current stroke redraws each repaint): same midpoint
+    /// curve + corner preservation as committed ink, endpoints
+    /// exact, sparse samples interpolated to ~1 pt steps.</summary>
+    public static List<InkPoint> SmoothLive(IReadOnlyList<InkPoint> raw)
+    {
+        if (raw.Count < 2)
+            return raw.Select(p => p.Clone()).ToList();
+        var result = new List<InkPoint> { raw[0].Clone() };
+        if (raw.Count == 2)
+        {
+            AddLineSamples(result, raw[0], raw[1]);
+            return result;
+        }
+        for (int i = 1; i < raw.Count - 1; i++)
+            result.AddRange(SegmentSamples(
+                raw[i - 1], raw[i], raw[i + 1], isFirst: i == 1));
+        AddLineSamples(result, result[^1], raw[^1]);
+        return result;
+    }
+
+    /// <summary>
+    /// Samples for the not-yet-committed tip of a live stroke: from
+    /// the last emitted curve point, through the remaining raw
+    /// samples, to the predicted point. Catmull-Rom through the
+    /// control points, subdivided to ~1 pt, so the tip the teacher
+    /// sees is a smooth curve at final quality — never a straight
+    /// quad to a sparse mouse sample. Excludes the start point.
+    /// </summary>
+    public static List<InkPoint> LiveTipSamples(
+        InkPoint start, IReadOnlyList<InkPoint> remaining,
+        InkPoint? predicted)
+    {
+        var ctrl = new List<InkPoint> { start };
+        ctrl.AddRange(remaining);
+        if (predicted != null) ctrl.Add(predicted);
+        var samples = new List<InkPoint>();
+        if (ctrl.Count < 2) return samples;
+        if (ctrl.Count == 2)
+        {
+            AddLineSamples(samples, ctrl[0], ctrl[1]);
+            return samples;
+        }
+        for (int i = 0; i < ctrl.Count - 1; i++)
+        {
+            var p0 = ctrl[Math.Max(0, i - 1)];
+            var p1 = ctrl[i];
+            var p2 = ctrl[i + 1];
+            var p3 = ctrl[Math.Min(ctrl.Count - 1, i + 2)];
+            // Sharp turn at p2: straight runs keep the corner.
+            if (IsSharpCorner(p1, p2, p3))
+            {
+                AddLineSamples(samples, p1, p2);
+                continue;
+            }
+            int steps = Math.Clamp(
+                (int)Math.Ceiling(Dist(p1, p2) / 1.0), 1, 64);
+            for (int s = 1; s <= steps; s++)
+                samples.Add(CatmullRom(p0, p1, p2, p3, (double)s / steps));
+        }
+        return samples;
+    }
+
+    private static void AddLineSamples(
+        List<InkPoint> samples, InkPoint from, InkPoint to)
+    {
+        int steps = Math.Clamp(
+            (int)Math.Ceiling(Dist(from, to) / 1.0), 1, 64);
+        for (int s = 1; s <= steps; s++)
+        {
+            double t = (double)s / steps;
+            samples.Add(new InkPoint(
+                from.X + (to.X - from.X) * t,
+                from.Y + (to.Y - from.Y) * t,
+                from.P + (to.P - from.P) * t));
+        }
+    }
+
+    private static InkPoint CatmullRom(
+        InkPoint p0, InkPoint p1, InkPoint p2, InkPoint p3, double t)
+    {
+        double t2 = t * t, t3 = t2 * t;
+        double F(double a, double b, double c, double d) =>
+            0.5 * ((2 * b) + (-a + c) * t
+                   + (2 * a - 5 * b + 4 * c - d) * t2
+                   + (-a + 3 * b - 3 * c + d) * t3);
+        return new InkPoint(
+            F(p0.X, p1.X, p2.X, p3.X),
+            F(p0.Y, p1.Y, p2.Y, p3.Y),
+            Math.Clamp(F(p0.P, p1.P, p2.P, p3.P), 0, 1));
     }
 
     /// <summary>Live input filter: blends each raw sample toward the
@@ -72,10 +202,32 @@ public static class InkSmoothing
     {
         double dx = raw.X - last.X, dy = raw.Y - last.Y;
         double dist = Math.Sqrt(dx * dx + dy * dy);
-        // alpha: 0.45 for tiny jitter, rising to 0.92 for fast strokes.
-        double alpha = Math.Clamp(0.45 + dist * 0.06, 0.45, 0.92);
+        // alpha: 0.60 for tiny jitter (mouse tremor is the worst
+        // case — sparse samples, no pressure, hand on a desk),
+        // rising to 0.98 for fast strokes — adaptive stabilization:
+        // strong damping slow, near-raw fast, so ink stays under
+        // the hand (no lag feel) while jitter is cleaned; the
+        // curve sampling shapes the line itself.
+        double alpha = Math.Clamp(0.60 + dist * 0.085, 0.60, 0.98);
         return new InkPoint(last.X + dx * alpha, last.Y + dy * alpha,
                             last.P + (raw.P - last.P) * 0.6);
+    }
+
+    /// <summary>Predicted next point for live rendering only (never
+    /// stored): extrapolate the last segment a short way along its
+    /// velocity so the visible tip keeps up with the hand between
+    /// OS samples. Replaced by real points as they arrive; null when
+    /// the hand is slow/stopped (prediction would overshoot).</summary>
+    public static InkPoint? PredictPoint(IReadOnlyList<InkPoint> pts)
+    {
+        if (pts.Count < 2) return null;
+        var a = pts[^2]; var b = pts[^1];
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 2.0) return null;
+        double extend = Math.Min(len * 0.55, 14.0);
+        return new InkPoint(b.X + dx / len * extend,
+                            b.Y + dy / len * extend, b.P);
     }
 
     private static InkPoint Midpoint(InkPoint a, InkPoint b) =>

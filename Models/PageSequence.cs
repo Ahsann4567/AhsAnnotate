@@ -214,6 +214,25 @@ public static class PageSequence
         return Math.Max(0, survivingBeforeCurrent - 1); // last survivor
     }
 
+    /// <summary>Moves the page at <paramref name="from"/> to position
+    /// <paramref name="to"/> (thumbnail drag reorder). Ink follows by
+    /// stable PageId, export follows list order. Returns the new index
+    /// of the page that was current, or -1 when nothing moved.</summary>
+    public static int MovePage(List<PageEntry> pages, int from, int to,
+                               int current)
+    {
+        if (from < 0 || from >= pages.Count || to < 0 || to >= pages.Count ||
+            from == to)
+            return -1;
+        var entry = pages[from];
+        pages.RemoveAt(from);
+        pages.Insert(to, entry);
+        if (current == from) return to;
+        if (from < current && to >= current) return current - 1;
+        if (from > current && to <= current) return current + 1;
+        return current;
+    }
+
     /// <summary>Index a neighbour page should show after deleting
     /// <paramref name="deletedIndex"/> from a sequence of
     /// <paramref name="countBefore"/> pages: the next page slides into

@@ -40,9 +40,9 @@ public partial class App : Application
             try
             {
                 MessageBox.Show(
-                    "AhsAnnotate could not start.\n\n" + ex.Message +
-                    "\n\nDetails saved to error.log (%AppData%\\AhsAnnotate\\error.log).",
-                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "AnyInk could not start.\n\n" + ex.Message +
+                    "\n\nDetails saved to error.log (%AppData%\\AnyInk\\error.log).",
+                    "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             catch { /* nothing more we can do */ }
             Shutdown();
@@ -86,8 +86,8 @@ public partial class App : Application
                 "Something went wrong, but your annotations were autosaved.\n\n" +
                 "কিছু একটা সমস্যা হয়েছে, তবে annotation autosave হয়ে গেছে।\n\n" +
                 (e.Exception?.Message ?? "Unknown error") +
-                "\n\nDetails saved to error.log (%AppData%\\AhsAnnotate\\error.log).",
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "\n\nDetails saved to error.log (%AppData%\\AnyInk\\error.log).",
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch { /* even the error dialog must not take the app down */ }
         finally

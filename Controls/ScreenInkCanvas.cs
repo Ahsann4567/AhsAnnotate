@@ -45,7 +45,13 @@ public sealed class ScreenInkCanvas : FrameworkElement
                          null, new Rect(0, 0, ActualWidth, ActualHeight));
 
         foreach (var stroke in Strokes) DrawStroke(dc, stroke);
-        if (Current != null) DrawStroke(dc, Current);
+        // Live stroke: same midpoint-curve smoothing as committed
+        // ink, so it is final-quality while writing (sparse mouse
+        // samples interpolated, corners preserved), not a polygon
+        // that only smooths after lift.
+        if (Current != null)
+            DrawStroke(dc, Current,
+                InkSmoothing.SmoothLive(Current.Points));
 
         // Laser: fading red glow dots, newest brightest.
         long now = Environment.TickCount64;
@@ -73,9 +79,10 @@ public sealed class ScreenInkCanvas : FrameworkElement
         }
     }
 
-    private static void DrawStroke(DrawingContext dc, Stroke stroke)
+    private static void DrawStroke(DrawingContext dc, Stroke stroke,
+                                   List<InkPoint>? pointsOverride = null)
     {
-        var pts = stroke.Points;
+        var pts = pointsOverride ?? stroke.Points;
         if (pts.Count == 0) return;
         var brush = BrushFor(stroke.Color, stroke.EffectiveOpacity);
 

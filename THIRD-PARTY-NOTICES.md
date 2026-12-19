@@ -1,6 +1,6 @@
 # Third-party notices
 
-AhsAnnotate is licensed under the [MIT License](LICENSE). It uses the
+AnyInk is licensed under the [MIT License](LICENSE). It uses the
 following third-party components, each under its own license:
 
 | Component | Version | License | Used for |

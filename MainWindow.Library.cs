@@ -112,6 +112,32 @@ public partial class MainWindow
                 await CloseTabAsync(tab);
         };
         var menu = new ContextMenu();
+        var openLocationItem = new MenuItem
+            { Header = "Open file location (Explorer)" };
+        openLocationItem.Click += (_, _) =>
+        {
+            if (_contextEntry == null) return;
+            try
+            {
+                System.Diagnostics.Process.Start(new
+                    System.Diagnostics.ProcessStartInfo("explorer.exe",
+                        "/select,\"" + _contextEntry.Path + "\"")
+                    { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            { Services.ErrorLog.Append(ex, "OpenFileLocation"); }
+        };
+        var copyPathItem = new MenuItem { Header = "Copy file path" };
+        copyPathItem.Click += (_, _) =>
+        {
+            if (_contextEntry == null) return;
+            try { Clipboard.SetText(_contextEntry.Path); }
+            catch (Exception ex)
+            { Services.ErrorLog.Append(ex, "CopyFilePath"); }
+        };
+        menu.Items.Add(openLocationItem);
+        menu.Items.Add(copyPathItem);
+        menu.Items.Add(new Separator());
         menu.Items.Add(_contextCloseItem);
         LibraryList.ContextMenu = menu;
         LibraryList.ContextMenuOpening += LibraryList_ContextMenuOpening;
@@ -152,6 +178,13 @@ public partial class MainWindow
             new RoutedEventHandler(ThumbAction_Click));
         // Multi-select tap handling (checkmarks) for slides + library.
         ThumbsList.PreviewMouseLeftButtonDown += ThumbsList_PreviewMouseDown;
+        // Thumbnail drag reorder (mouse + touch).
+        ThumbsList.PreviewMouseLeftButtonDown += ThumbsList_DragMouseDown;
+        ThumbsList.PreviewMouseMove += ThumbsList_DragMouseMove;
+        ThumbsList.PreviewMouseLeftButtonUp += ThumbsList_DragMouseUp;
+        ThumbsList.PreviewTouchDown += ThumbsList_DragTouchDown;
+        ThumbsList.PreviewTouchMove += ThumbsList_DragTouchMove;
+        ThumbsList.PreviewTouchUp += ThumbsList_DragTouchUp;
         ThumbsList.PreviewMouseLeftButtonUp += ThumbsList_PreviewMouseUp;
         LibraryList.PreviewMouseLeftButtonDown += LibraryList_PreviewMouseDown;
         LibraryList.PreviewMouseLeftButtonUp += LibraryList_PreviewMouseUp;
@@ -203,7 +236,7 @@ public partial class MainWindow
             int count = (previous?.Entries ?? new List<SessionEntry>())
                 .Count(e => e != null && File.Exists(e.Path));
             var answer = MessageBox.Show(this,
-                $"AhsAnnotate did not close properly last time (crash or power cut).\n" +
+                $"AnyInk did not close properly last time (crash or power cut).\n" +
                 $"Restore the previous library ({count} file(s)) with annotations?\n\n" +
                 "আগের library annotation-সহ ফিরিয়ে আনবেন?",
                 "Recover session", MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -354,7 +387,7 @@ public partial class MainWindow
             addedCount > 0
                 ? $"Imported {addedCount} file(s). Library now holds {_library.Count} file(s)."
                 : "No new PDF/image files found in that folder.",
-            "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+            "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     // ----- Switching documents -----
@@ -409,7 +442,7 @@ public partial class MainWindow
             _thumbsLoaded = false;
 
             FileChip.Text = doc.DisplayName;
-            Title = doc.DisplayName + " — AhsAnnotate";
+            Title = doc.DisplayName + " — AnyInk";
             StartScreen.Visibility = Visibility.Collapsed;
             CloseFileBtn.Visibility = Visibility.Visible;
             ExportPdfBtn.IsEnabled = true;
@@ -447,7 +480,7 @@ public partial class MainWindow
             ErrorLog.Append(ex, "ActivateEntryAsync");
             if (!_closing)
                 MessageBox.Show(this, "Could not open this file.\n\n" + ex.Message,
-                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }
     }
@@ -505,8 +538,30 @@ public partial class MainWindow
     private async void LibraryRemove_Click(object sender, RoutedEventArgs e)
     {
         // Attached handler on LibraryList: the button is e.OriginalSource.
-        if (e.OriginalSource is not Button { Tag: string path }) return;
+        // Visible per-item icon buttons: copy|path / loc|path; bare
+        // path = remove. One click, no right-click menu needed.
+        if (e.OriginalSource is not Button { Tag: string tag }) return;
         e.Handled = true;
+        if (tag.StartsWith("copy|", StringComparison.Ordinal))
+        {
+            try { Clipboard.SetText(tag[5..]); }
+            catch (Exception ex) { Services.ErrorLog.Append(ex, "CopyFilePath"); }
+            return;
+        }
+        if (tag.StartsWith("loc|", StringComparison.Ordinal))
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new
+                    System.Diagnostics.ProcessStartInfo("explorer.exe",
+                        "/select,\"" + tag[4..] + "\"")
+                    { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            { Services.ErrorLog.Append(ex, "OpenFileLocation"); }
+            return;
+        }
+        string path = tag;
         var entry = _library.FirstOrDefault(x =>
             string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         if (entry == null) return;
@@ -620,7 +675,7 @@ public partial class MainWindow
         ThumbsPanel.Visibility = Visibility.Collapsed;
         ClosePopovers();
         FileChip.Text = "No file open";
-        Title = "AhsAnnotate";
+        Title = "AnyInk";
         ExportPdfBtn.IsEnabled = false;
         ExportPngBtn.IsEnabled = false;
         if (AddPageBtn != null) AddPageBtn.IsEnabled = false;
@@ -686,7 +741,7 @@ public partial class MainWindow
         if (_library.Count == 0)
         {
             MessageBox.Show(this, "The library is empty. Add files or import a folder first.",
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         var dialog = new OpenFolderDialog { Title = "Export all annotated files to folder" };

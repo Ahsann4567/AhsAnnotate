@@ -62,7 +62,7 @@ public enum UpdateCheckStatus
 {
     UpdateAvailable,
     UpToDate,
-    /// <summary>Newer version exists but has no usable AhsAnnotate.exe asset.</summary>
+    /// <summary>Newer version exists but has no usable AnyInk.exe asset.</summary>
     NoAsset,
     /// <summary>Network/parse failure; automatic checks stay silent.</summary>
     Failed
@@ -72,22 +72,26 @@ public sealed record UpdateCheckResult(UpdateCheckStatus Status, UpdateInfo? Inf
                                        AppVersion? LatestVersion = null, string? ReleasePageUrl = null);
 
 /// <summary>
-/// In-app updating from GitHub Releases (Ahsann4567/AhsAnnotate). The check
+/// In-app updating from GitHub Releases (Ahsann4567/AnyInk). The check
 /// is silent-failing and never blocks startup or annotating. Downloads go to
-/// %AppData%/AhsAnnotate/updates/; a small PowerShell helper then swaps the
+/// %AppData%/AnyInk/updates/; a small PowerShell helper then swaps the
 /// portable exe after this process exits and relaunches it.
 /// Pure parsing/comparison logic is kept WPF-free so it can be unit-tested.
 /// </summary>
 public static class UpdateService
 {
     public const string LatestReleaseApiUrl =
-        "https://api.github.com/repos/Ahsann4567/AhsAnnotate/releases/latest";
+        "https://api.github.com/repos/Ahsann4567/AnyInk/releases/latest";
     public const string ReleasesPageUrl =
-        "https://github.com/Ahsann4567/AhsAnnotate/releases";
-    public const string AssetName = "AhsAnnotate.exe";
+        "https://github.com/Ahsann4567/AnyInk/releases";
+    public const string AssetName = "AnyInk.exe";
+    /// <summary>Pre-rename asset name. Installed AhsAnnotate builds
+    /// match ONLY this exact name, so every AnyInk release must also
+    /// upload a copy of the exe as AhsAnnotate.exe or old installs
+    /// will never see the update. This build accepts either.</summary>
+    public const string LegacyAssetName = "AhsAnnotate.exe";
 
-    public static string AppDataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AhsAnnotate");
+    public static string AppDataDir => AnnotationStore.AppDataDir;
 
     public static string UpdatesDir => Path.Combine(AppDataDir, "updates");
 
@@ -116,7 +120,7 @@ public static class UpdateService
     /// <summary>
     /// Parses a GitHub "latest release" JSON payload. Only stable releases
     /// newer than <paramref name="current"/> count as an update; a newer
-    /// release without a trusted AhsAnnotate.exe asset reports NoAsset.
+    /// release without a trusted AnyInk.exe asset reports NoAsset.
     /// </summary>
     public static UpdateCheckResult ParseRelease(string? json, AppVersion? current)
     {
@@ -142,10 +146,17 @@ public static class UpdateService
             if (root.TryGetProperty("assets", out var assets) &&
                 assets.ValueKind == JsonValueKind.Array)
             {
-                foreach (var asset in assets.EnumerateArray())
+                // Prefer AnyInk.exe; fall back to the legacy copy.
+                var ordered = assets.EnumerateArray()
+                    .OrderByDescending(a =>
+                        a.TryGetProperty("name", out var n) &&
+                        string.Equals(n.GetString(), AssetName,
+                                      StringComparison.OrdinalIgnoreCase));
+                foreach (var asset in ordered)
                 {
                     string? name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
-                    if (!string.Equals(name, AssetName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.Equals(name, AssetName, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(name, LegacyAssetName, StringComparison.OrdinalIgnoreCase)) continue;
                     string? url = asset.TryGetProperty("browser_download_url", out var u)
                         ? u.GetString() : null;
                     long size = asset.TryGetProperty("size", out var s) && s.TryGetInt64(out long sz)
@@ -172,7 +183,7 @@ public static class UpdateService
         info.Version.CompareTo(current) > 0 &&
         (dismissed == null || info.Version.CompareTo(dismissed) > 0);
 
-    // Dismissed-version persistence (%AppData%/AhsAnnotate/update-state.json).
+    // Dismissed-version persistence (%AppData%/AnyInk/update-state.json).
 
     private sealed class UpdateState { public string? DismissedVersion { get; set; } }
 
@@ -216,7 +227,7 @@ public static class UpdateService
     }
 
     public static string DownloadedExePath(string updatesDir, AppVersion version) =>
-        Path.Combine(updatesDir, $"AhsAnnotate-{version}.exe");
+        Path.Combine(updatesDir, $"AnyInk-{version}.exe");
 
     /// <summary>
     /// PowerShell helper that waits for this process to exit, swaps the exe
@@ -267,7 +278,7 @@ public static class UpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"AhsAnnotate/{CurrentVersion}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"AnyInk/{CurrentVersion}");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }

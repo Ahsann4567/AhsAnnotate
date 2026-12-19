@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates Assets/icon.png + Assets/AhsAnnotate.ico for AhsAnnotate.
+"""Generates Assets/icon.png + Assets/AnyInk.ico for AnyInk.
 
 Motif: a wide page on a deep indigo->teal rounded square, a red ink
 swoosh drawn across it by a pen nib. Gradient + shadow + gloss give the
@@ -99,6 +99,6 @@ root = os.path.join(os.path.dirname(__file__), "..", "Assets")
 os.makedirs(root, exist_ok=True)
 icon512 = img.resize((512, 512), Image.LANCZOS)
 icon512.save(os.path.join(root, "icon.png"))
-img.save(os.path.join(root, "AhsAnnotate.ico"),
+img.save(os.path.join(root, "AnyInk.ico"),
          sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-print("icon.png + AhsAnnotate.ico written")
+print("icon.png + AnyInk.ico written")

@@ -38,7 +38,7 @@ public static class InkGeometry
         return profile == InkProfile.Brush
             // Brush: hairline at a feather touch, swelling fast as the
             // brush presses down (power curve, like bristles splaying).
-            ? 0.22 + 1.55 * Math.Pow(p, 1.35)
+            ? 0.30 + 1.38 * Math.Pow(p, 1.20)
             : 0.6 + 0.8 * p;
     }
 
@@ -49,7 +49,7 @@ public static class InkGeometry
     {
         if (profile != InkProfile.Brush) return 1.0;
         double p = Math.Clamp(pressure, 0, 1);
-        return 0.45 + 0.55 * Math.Pow(p, 0.8);
+        return 0.55 + 0.45 * Math.Pow(p, 0.8);
     }
 
     /// <summary>Half-width of the ribbon at one sample, before end taper.</summary>
@@ -168,7 +168,7 @@ public static class InkGeometry
     /// <see cref="SliceAlpha"/> so the stacked result equals the
     /// target opacity.
     /// </summary>
-    public const double BrushBaseOpacity = 0.45;
+    public const double BrushBaseOpacity = 0.55;
 
     public static double SliceAlpha(double targetOpacity)
     {

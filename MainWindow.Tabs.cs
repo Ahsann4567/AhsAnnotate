@@ -111,7 +111,7 @@ public partial class MainWindow
         _thumbsLoaded = false;
 
         FileChip.Text = tab.Doc.DisplayName;
-        Title = tab.Doc.DisplayName + " — AhsAnnotate";
+        Title = tab.Doc.DisplayName + " — AnyInk";
         StartScreen.Visibility = Visibility.Collapsed;
         CloseFileBtn.Visibility = Visibility.Visible;
         UpdateDocButtons();
@@ -210,13 +210,44 @@ public partial class MainWindow
         SaveSession();
     }
 
+    /// <summary>Steps to the neighbouring tab, wrapping around both
+    /// ends (after the last tab comes the first again). Used by
+    /// Ctrl+Tab and the fullscreen ⏪/⏩ buttons; switching never
+    /// touches fullscreen, and ActivateTabAsync restores the target
+    /// tab's own page, zoom and ink.</summary>
     private void CycleTab(int direction)
     {
         if (_tabs.Count < 2 || _activeTab == null) return;
-        int index = _tabs.IndexOf(_activeTab);
-        int next = ((index + direction) % _tabs.Count + _tabs.Count)
-                   % _tabs.Count;
-        _ = ActivateTabAsync(_tabs[next]);
+        int next = TabLogic.WrapIndex(_tabs.IndexOf(_activeTab),
+                                      direction, _tabs.Count);
+        if (next >= 0) _ = ActivateTabAsync(_tabs[next]);
+    }
+
+    private void PrevTab_Click(object sender, RoutedEventArgs e) =>
+        CycleTab(-1);
+
+    private void NextTab_Click(object sender, RoutedEventArgs e) =>
+        CycleTab(1);
+
+    /// <summary>Fullscreen ⏪/⏩ tab buttons beside the zoom controls:
+    /// shown only in fullscreen (windowed mode has the tab bar), and
+    /// dimmed/disabled while a single tab is open.</summary>
+    private void UpdateFullscreenTabButtons()
+    {
+        bool show = _fullscreen;
+        bool enabled = _tabs.Count >= 2;
+        if (PrevTabBtn != null)
+        {
+            PrevTabBtn.Visibility = show
+                ? Visibility.Visible : Visibility.Collapsed;
+            PrevTabBtn.IsEnabled = enabled;
+        }
+        if (NextTabBtn != null)
+        {
+            NextTabBtn.Visibility = show
+                ? Visibility.Visible : Visibility.Collapsed;
+            NextTabBtn.IsEnabled = enabled;
+        }
     }
 
     // ----- Tab bar UI -----
@@ -226,6 +257,7 @@ public partial class MainWindow
     /// (only the active tab shows there).</summary>
     private void RefreshTabBar()
     {
+        UpdateFullscreenTabButtons();
         if (TabBar == null || TabStrip == null) return;
         TabBar.Visibility = _tabs.Count > 0 && !_fullscreen
             ? Visibility.Visible : Visibility.Collapsed;
@@ -241,7 +273,7 @@ public partial class MainWindow
                 Content = TabLogic.TitleFor(tab.Doc.DisplayName,
                                             tab.IsProject),
                 ToolTip = tab.IsProject
-                    ? tab.ProjectPath + "\nAhsAnnotate project — annotations stay editable"
+                    ? tab.ProjectPath + "\nAnyInk project — annotations stay editable"
                     : tab.Doc.SourcePath,
                 Margin = new Thickness(0, 0, 2, 0),
                 Padding = new Thickness(12, 6, 8, 6),
@@ -280,7 +312,7 @@ public partial class MainWindow
     private void TabPlus_Click(object sender, RoutedEventArgs e) =>
         Open_Click(sender, e);
 
-    // ----- Project file (.ahsa): save / open -----
+    // ----- Project file (.anyink): save / open -----
 
     private void SaveProject_Click(object sender, RoutedEventArgs e) =>
         _ = SaveProjectAsync(saveAs: false);
@@ -302,8 +334,8 @@ public partial class MainWindow
         {
             var dialog = new SaveFileDialog
             {
-                Title = "Save editable project (.ahsa)",
-                Filter = "AhsAnnotate project|*.ahsa",
+                Title = "Save editable project (.anyink)",
+                Filter = "AnyInk project|*.anyink|Legacy project (.ahsa)|*.ahsa",
                 FileName = Path.GetFileNameWithoutExtension(
                                _doc.DisplayName) + ProjectFile.Extension,
                 DefaultExt = ProjectFile.Extension,
@@ -379,14 +411,14 @@ public partial class MainWindow
                     "Project saved, but these page images were missing " +
                     "and could not be embedded:\n" +
                     string.Join("\n", warnings),
-                    "AhsAnnotate", MessageBoxButton.OK,
+                    "AnyInk", MessageBoxButton.OK,
                     MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
             ErrorLog.Append(ex, "SaveProjectAsync");
             MessageBox.Show(this, "Project save failed.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK,
+                "AnyInk", MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }
@@ -396,8 +428,8 @@ public partial class MainWindow
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Open AhsAnnotate project (.ahsa)",
-            Filter = "AhsAnnotate project|*.ahsa|All files|*.*",
+            Title = "Open AnyInk project (.anyink)",
+            Filter = "AnyInk project|*.anyink;*.ahsa|All files|*.*",
         };
         if (dialog.ShowDialog(this) == true)
             _ = OpenProjectAsync(dialog.FileName);
@@ -498,7 +530,7 @@ public partial class MainWindow
                 MessageBox.Show(this,
                     "Project opened with notes:\n" +
                     string.Join("\n", data.Warnings),
-                    "AhsAnnotate", MessageBoxButton.OK,
+                    "AnyInk", MessageBoxButton.OK,
                     MessageBoxImage.Information);
         }
         catch (Exception ex)
@@ -507,7 +539,7 @@ public partial class MainWindow
             if (!_closing)
                 MessageBox.Show(this,
                     "Could not open this project.\n\n" + ex.Message,
-                    "AhsAnnotate", MessageBoxButton.OK,
+                    "AnyInk", MessageBoxButton.OK,
                     MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }

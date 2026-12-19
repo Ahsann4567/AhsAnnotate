@@ -13,7 +13,8 @@ public sealed record LoadedAnnotations(List<PageEntry> Pages, List<Stroke> Strok
 }
 
 /// <summary>
-/// Autosaves annotations as JSON under %AppData%/AhsAnnotate/annotations/,
+/// Autosaves annotations as JSON under %AppData%/AnyInk/annotations/
+/// (migrated once from the pre-rename %AppData%/AhsAnnotate),
 /// keyed by the identity (full path + size + last-write time) of the source
 /// file, so reopening the same file restores its ink.
 ///
@@ -31,8 +32,42 @@ public static class AnnotationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
-    public static string AppDataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AhsAnnotate");
+    private static string? _appDataDir;
+
+    /// <summary>%AppData%/AnyInk. On first use after the rename, the
+    /// old %AppData%/AhsAnnotate tree (autosaves, settings, session)
+    /// is copied across once so nothing is lost; the old folder is
+    /// left untouched as a fallback.</summary>
+    public static string AppDataDir
+    {
+        get
+        {
+            if (_appDataDir != null) return _appDataDir;
+            string root = Environment.GetFolderPath(
+                Environment.SpecialFolder.ApplicationData);
+            string dir = Path.Combine(root, "AnyInk");
+            try
+            {
+                string legacy = Path.Combine(root, "AhsAnnotate");
+                if (!Directory.Exists(dir) && Directory.Exists(legacy))
+                    CopyTree(legacy, dir);
+            }
+            catch { /* migration is best-effort; fresh dir still works */ }
+            return _appDataDir = dir;
+        }
+    }
+
+    private static void CopyTree(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (string file in Directory.GetFiles(from))
+        {
+            string dest = Path.Combine(to, Path.GetFileName(file));
+            if (!File.Exists(dest)) File.Copy(file, dest);
+        }
+        foreach (string sub in Directory.GetDirectories(from))
+            CopyTree(sub, Path.Combine(to, Path.GetFileName(sub)));
+    }
 
     public static string AnnotationsDir => Path.Combine(AppDataDir, "annotations");
 

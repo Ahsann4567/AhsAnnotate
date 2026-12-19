@@ -4,7 +4,7 @@ using System.Text;
 namespace AhsAnnotate.Services;
 
 /// <summary>
-/// Append-only crash log at %AppData%/AhsAnnotate/error.log so any future
+/// Append-only crash log at %AppData%/AnyInk/error.log so any future
 /// failure is diagnosable (full exception + stack trace + app version)
 /// instead of only a message in a dialog. Bounded: when the file grows
 /// past the cap, only the most recent half is kept. Never throws.
@@ -20,7 +20,7 @@ public static class ErrorLog
     {
         var sb = new StringBuilder();
         sb.AppendLine("-----");
-        sb.AppendLine($"{when:yyyy-MM-dd HH:mm:ss zzz}  AhsAnnotate v{version}" +
+        sb.AppendLine($"{when:yyyy-MM-dd HH:mm:ss zzz}  AnyInk v{version}" +
                       (string.IsNullOrEmpty(context) ? "" : $"  [{context}]"));
         sb.AppendLine(ex?.ToString() ?? "(no exception object)");
         return sb.ToString();

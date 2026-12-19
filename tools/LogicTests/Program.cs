@@ -87,12 +87,12 @@ Eq(InkPalette.ClampHighlighterThickness(99),
    InkPalette.HighlighterThicknessMax, "highlighter max");
 Check(InkPalette.HighlighterThicknessDefault == 14,
       "highlighter default = old fixed width");
-Check(InkPalette.MatchingPresetIndex(InkPalette.PenThicknessPresets, 3.0) == 1,
+Check(InkPalette.MatchingPresetIndex(InkPalette.PenThicknessPresets, 4.5) == 1,
       "pen preset match lights middle circle");
-Check(InkPalette.MatchingPresetIndex(InkPalette.PenThicknessPresets, 4.2) == -1,
+Check(InkPalette.MatchingPresetIndex(InkPalette.PenThicknessPresets, 3.0) == -1,
       "in-between slider value lights no circle");
 Check(InkPalette.MatchingPresetIndex(
-        InkPalette.HighlighterThicknessPresets, 14.0) == 1,
+        InkPalette.HighlighterThicknessPresets, 20.0) == 1,
       "highlighter preset match");
 Check(InkPalette.PreviewDotDiameter(0.8) >= 3 &&
       InkPalette.PreviewDotDiameter(32) <= 38 &&
@@ -406,6 +406,14 @@ Check(InkPalette.PreviewDotDiameter(0.8) >= 3 &&
           "tab title strips extension");
     Check(TabLogic.TitleFor("Lecture 01.pdf", true).StartsWith("◆"),
           "project tab marked");
+    // Fullscreen ⏪/⏩ wrap: next past last -> first, prev before
+    // first -> last; plain steps and degenerate counts stay sane.
+    Check(TabLogic.WrapIndex(0, 1, 3) == 1, "next tab steps forward");
+    Check(TabLogic.WrapIndex(2, 1, 3) == 0, "next past last wraps to first");
+    Check(TabLogic.WrapIndex(0, -1, 3) == 2, "prev before first wraps to last");
+    Check(TabLogic.WrapIndex(2, -1, 3) == 1, "prev tab steps back");
+    Check(TabLogic.WrapIndex(0, 1, 1) == 0, "single tab wraps to itself");
+    Check(TabLogic.WrapIndex(0, 1, 0) == -1, "no tabs: no index");
 }
 
 // .ahsa project round-trip: embedded doc, sequence, ink, images, view.
@@ -490,8 +498,13 @@ Check(InkPalette.PreviewDotDiameter(0.8) >= 3 &&
         try { ProjectFile.Load(junk, sizes); }
         catch (Exception) { threw = true; }
         Check(threw, "damaged project rejected");
-        Check(ProjectFile.IsProjectPath("x.AHSA") &&
-              !ProjectFile.IsProjectPath("x.pdf"), "project extension check");
+        Check(ProjectFile.IsProjectPath("x.ANYINK") &&
+              ProjectFile.IsProjectPath("x.AHSA") &&
+              !ProjectFile.IsProjectPath("x.pdf"),
+              "project extension check (.anyink + legacy .ahsa)");
+        Check(ProjectFile.Extension == ".anyink" &&
+              loaded.Manifest.Format == ProjectFile.FormatName,
+              "new projects save as .anyink / AnyInk.Project");
     }
     finally
     {
@@ -499,12 +512,163 @@ Check(InkPalette.PreviewDotDiameter(0.8) >= 3 &&
     }
 }
 
-// Shell: .ahsa open-with keys mirror the PDF ones.
+// Shell: .anyink (+ legacy .ahsa) open-with keys mirror the PDF ones.
 {
-    Check(ShellLogic.ProjectOpenWithKey.EndsWith(@".ahsa\OpenWithProgids"),
-          "ahsa open-with registry key");
-    Check(ShellLogic.OpenCommand(@"C:\A B\AhsAnnotate.exe") ==
-          "\"C:\\A B\\AhsAnnotate.exe\" \"%1\"", "open command quoting");
+    Check(ShellLogic.ProjectOpenWithKey.EndsWith(@".anyink\OpenWithProgids"),
+          "anyink open-with registry key");
+    Check(ShellLogic.LegacyProjectOpenWithKey.EndsWith(@".ahsa\OpenWithProgids"),
+          "legacy ahsa open-with registry key");
+    Check(ShellLogic.ProgId == "AnyInk.PDF" &&
+          ShellLogic.PdfIconFileName == "pdf.ico" &&
+          ShellLogic.IconFileValue(@"C:\Icons\pdf.ico") ==
+              "\"C:\\Icons\\pdf.ico\",0",
+          "PDF ProgId + PDF icon value");
+    Check(ShellLogic.OpenCommand(@"C:\A B\AnyInk.exe") ==
+          "\"C:\\A B\\AnyInk.exe\" \"%1\"", "open command quoting");
+}
+
+
+// ----- v0.5.0: thumbnail drag reorder + updater asset compat -----
+{
+    var sizes = Enumerable.Repeat((595.0, 842.0), 5).ToList();
+    var pages = PageSequence.Default(sizes);
+    var ink = new Stroke { PageId = pages[4].Id, Width = 3,
+                           Points = { new InkPoint(1, 1) } };
+    // Slide 5 -> position 1; current was slide 1, shifts to index 1.
+    int cur = PageSequence.MovePage(pages, 4, 0, 0);
+    Check(cur == 1 && pages[0].OriginalIndex == 4 &&
+          pages[1].OriginalIndex == 0,
+          "drag slide 5 to 1 reorders, current follows its page");
+    Check(PageSequence.StrokesFor(new List<Stroke> { ink }, pages[0])
+              .Count == 1,
+          "ink travels with dragged page (stable id)");
+    Check(PageSequence.BuildExportPlan(pages, new List<Stroke> { ink })
+              [0].Strokes.Count == 1,
+          "export order follows drag reorder");
+    // Undo direction: move back 0 -> 4.
+    cur = PageSequence.MovePage(pages, 0, 4, cur);
+    Check(cur == 0 && pages[4].OriginalIndex == 4 &&
+          pages[0].OriginalIndex == 0, "drag undo restores order");
+    Check(PageSequence.MovePage(pages, 2, 2, 2) == -1 &&
+          PageSequence.MovePage(pages, -1, 2, 2) == -1 &&
+          PageSequence.MovePage(pages, 0, 99, 2) == -1,
+          "no-op / invalid drag rejected");
+    // Current page itself dragged: current index follows it.
+    Check(PageSequence.MovePage(pages, 0, 4, 0) == 4,
+          "dragging current slide keeps it current");
+}
+{
+    // Updater: AnyInk.exe preferred, legacy AhsAnnotate.exe accepted
+    // (old installs match only the legacy name, so releases ship both).
+    string json = """
+        {"tag_name":"v0.5.0","html_url":"https://github.com/Ahsann4567/AnyInk/releases/tag/v0.5.0",
+         "assets":[
+          {"name":"AhsAnnotate.exe","size":111,"browser_download_url":"https://github.com/Ahsann4567/AnyInk/releases/download/v0.5.0/AhsAnnotate.exe"},
+          {"name":"AnyInk.exe","size":222,"browser_download_url":"https://github.com/Ahsann4567/AnyInk/releases/download/v0.5.0/AnyInk.exe"}]}
+        """;
+    var r = UpdateService.ParseRelease(json, new AppVersion(0, 4, 0));
+    Check(r.Status == UpdateCheckStatus.UpdateAvailable &&
+          r.Info!.AssetSize == 222, "updater prefers AnyInk.exe asset");
+    string legacyOnly = json.Replace("\"AnyInk.exe\"", "\"AnyInk-Setup.exe\"");
+    var r2 = UpdateService.ParseRelease(legacyOnly, new AppVersion(0, 4, 0));
+    Check(r2.Status == UpdateCheckStatus.UpdateAvailable &&
+          r2.Info!.AssetSize == 111,
+          "updater accepts legacy AhsAnnotate.exe asset");
+    Check(UpdateService.LegacyAssetName == "AhsAnnotate.exe",
+          "legacy asset name pinned for old installs");
+}
+
+// ----- Trial v2: thickness range, cursor, prediction -----
+Check(InkPalette.PenThicknessMax >= 24 && InkPalette.HighlighterThicknessMax >= 64,
+      "slider capacity wide (pen 24 / highlighter 64)");
+Check(InkPalette.PenThicknessPresets.All(v =>
+        v >= InkPalette.PenThicknessMin && v <= InkPalette.PenThicknessMax) &&
+      InkPalette.HighlighterThicknessPresets.All(v =>
+        v >= InkPalette.HighlighterThicknessMin &&
+        v <= InkPalette.HighlighterThicknessMax),
+      "circle presets inside slider range");
+Check(InkPalette.PenThicknessPresets[2] >= 4 * InkPalette.PenThicknessPresets[0],
+      "large circle visibly much thicker than small");
+Check(ChromeLogic.ShouldHideCursor(true, true, 0), "cursor hidden while writing");
+Check(!ChromeLogic.ShouldHideCursor(true, false, 1000),
+      "cursor visible fullscreen not writing");
+Check(ChromeLogic.ShouldHideCursor(true, false, 3000),
+      "cursor hides after idle in fullscreen");
+Check(!ChromeLogic.ShouldHideCursor(false, false, 60000),
+      "cursor never idle-hides windowed");
+{
+    var pts = new List<InkPoint> { new(0, 0, .5), new(10, 0, .5) };
+    var pred = InkSmoothing.PredictPoint(pts);
+    Check(pred != null && pred.X > 10 && pred.X <= 24 && Math.Abs(pred.Y) < 1e-9,
+          "predicted tip extends along velocity, clamped");
+    Check(InkSmoothing.PredictPoint(new List<InkPoint>
+        { new(0,0,.5), new(1,0,.5) }) == null,
+          "no prediction when hand slow");
+    var slow = InkSmoothing.FilterPoint(new InkPoint(0,0,.5), new InkPoint(1,0,.5));
+    var fast = InkSmoothing.FilterPoint(new InkPoint(0,0,.5), new InkPoint(30,0,.5));
+    Check(slow.X < 0.85 && fast.X > 28,
+          "adaptive stabilization: damped slow, near-raw fast");
+}
+
+
+// Live ink final-quality in real time (v0.5.3): sparse mouse
+// samples interpolate into a curve, corners preserved.
+{
+    // Fast mouse: samples 30pt apart on a curve.
+    var a = new InkPoint(0, 0, .5);
+    var b = new InkPoint(30, 6, .5);
+    var c = new InkPoint(56, 24, .5);
+    var seg = InkSmoothing.SegmentSamples(a, b, c, isFirst: true);
+    Check(seg.Count >= 20, "sparse segment subdivided to ~1pt steps");
+    double maxStep = 0; var prevPt = a;
+    foreach (var p in seg)
+    {
+        maxStep = Math.Max(maxStep, Math.Sqrt(
+            (p.X-prevPt.X)*(p.X-prevPt.X) + (p.Y-prevPt.Y)*(p.Y-prevPt.Y)));
+        prevPt = p;
+    }
+    Check(maxStep <= 1.6, "live curve steps small, no polygon facets");
+    Check(Math.Abs(seg[^1].X - 43) < 0.01 && Math.Abs(seg[^1].Y - 15) < 0.01,
+          "segment ends exactly at midpoint(b,c) for seamless join");
+    // Curve bows toward control point, not straight chord.
+    Check(seg.Any(p => p.X > 20 && p.X < 32 && p.Y < p.X * 15.0 / 43 - 1),
+          "live segment is a curve, not a straight quad");
+
+    // Sharp corner preserved: right angle stays a corner.
+    var corner = InkSmoothing.SmoothLive(new List<InkPoint>
+        { new(0,0,.5), new(40,0,.5), new(40,40,.5) });
+    Check(corner.Any(p => Math.Abs(p.X-40) < 0.01 && Math.Abs(p.Y) < 0.01),
+          "sharp corner point preserved in live smoothing");
+    Check(InkSmoothing.IsSharpCorner(
+              new InkPoint(0,0), new InkPoint(40,0), new InkPoint(40,40)),
+          "right angle detected as corner");
+    Check(!InkSmoothing.IsSharpCorner(
+              new InkPoint(0,0), new InkPoint(40,2), new InkPoint(80,0)),
+          "gentle curve not a corner");
+    Check(!InkSmoothing.IsSharpCorner(
+              new InkPoint(0,0), new InkPoint(1,0), new InkPoint(1,1)),
+          "tiny jitter not a corner");
+
+    // Committed smoothing also keeps the corner.
+    var committed = InkSmoothing.Smooth(new List<InkPoint>
+        { new(0,0,.5), new(20,0,.5), new(40,0,.5),
+          new(40,20,.5), new(40,40,.5) });
+    Check(committed.Any(p => Math.Abs(p.X-40) < 1.5 && Math.Abs(p.Y) < 1.5),
+          "committed smoothing preserves intentional corner");
+
+    // Tip samples: smooth curve through remaining + prediction.
+    var tip = InkSmoothing.LiveTipSamples(
+        new InkPoint(0,0,.5),
+        new List<InkPoint> { new(25,4,.5) },
+        new InkPoint(42,12,.5));
+    Check(tip.Count >= 25, "tip interpolated to ~1pt steps");
+    Check(Math.Abs(tip[^1].X-42) < 0.01, "tip reaches predicted point");
+    // SmoothLive endpoints exact.
+    var live = InkSmoothing.SmoothLive(new List<InkPoint>
+        { new(0,0,.5), new(30,10,.5), new(55,30,.5) });
+    Check(live[0].X == 0 && Math.Abs(live[^1].X-55) < 0.01
+          && Math.Abs(live[^1].Y-30) < 0.01,
+          "SmoothLive endpoints exact");
 }
 
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILURES");

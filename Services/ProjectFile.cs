@@ -6,7 +6,7 @@ using AhsAnnotate.Models;
 
 namespace AhsAnnotate.Services;
 
-/// <summary>Manifest inside a .ahsa project file (manifest.json).</summary>
+/// <summary>Manifest inside a .anyink project file (manifest.json).</summary>
 public sealed class ProjectManifest
 {
     public string Format { get; set; } = ProjectFile.FormatName;
@@ -47,7 +47,7 @@ public sealed class ProjectData
 }
 
 /// <summary>
-/// Raw/editable project file (.ahsa): a zip holding the embedded
+/// Raw/editable project file (.anyink): a zip holding the embedded
 /// source document, the full annotation model (page sequence + ink
 /// as JSON, same shape as the autosave), added page images and a
 /// manifest. Opening it on another PC restores the document with
@@ -64,8 +64,12 @@ public sealed class ProjectData
 /// </summary>
 public static class ProjectFile
 {
-    public const string Extension = ".ahsa";
-    public const string FormatName = "AhsAnnotate.Project";
+    public const string Extension = ".anyink";
+    /// <summary>Pre-rename project extension; still opens.</summary>
+    public const string LegacyExtension = ".ahsa";
+    public const string FormatName = "AnyInk.Project";
+    /// <summary>Manifest format written before the rename; loads.</summary>
+    public const string LegacyFormatName = "AhsAnnotate.Project";
     public const int CurrentVersion = 1;
 
     private const string ManifestEntry = "manifest.json";
@@ -75,10 +79,13 @@ public static class ProjectFile
     private static readonly JsonSerializerOptions JsonOptions =
         new() { WriteIndented = true };
 
-    public static bool IsProjectPath(string? path) =>
-        !string.IsNullOrWhiteSpace(path) &&
-        string.Equals(Path.GetExtension(path), Extension,
-                      StringComparison.OrdinalIgnoreCase);
+    public static bool IsProjectPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string ext = Path.GetExtension(path);
+        return string.Equals(ext, Extension, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(ext, LegacyExtension, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string DocumentEntry(ProjectManifest manifest) =>
         manifest.SourceKind == "image" ? "document.image" : "document.pdf";
@@ -166,7 +173,7 @@ public static class ProjectFile
 
     /// <summary>
     /// Loads a project. Throws InvalidDataException with a plain
-    /// message when the file is not an AhsAnnotate project or is from
+    /// message when the file is not an AnyInk project or is from
     /// a newer format version. Page sequence/ink are sanitised
     /// against the embedded document's original page sizes, exactly
     /// like an autosave load.
@@ -191,7 +198,7 @@ public static class ProjectFile
 
         var manifestBytes = ReadEntry(zip, ManifestEntry)
             ?? throw new InvalidDataException(
-                "This is not an AhsAnnotate project file (.ahsa).");
+                "This is not an AnyInk project file (.anyink).");
         ProjectManifest manifest;
         try
         {
@@ -205,12 +212,14 @@ public static class ProjectFile
                 "This project file is damaged (bad manifest).", ex);
         }
         if (!string.Equals(manifest.Format, FormatName,
+                           StringComparison.Ordinal) &&
+            !string.Equals(manifest.Format, LegacyFormatName,
                            StringComparison.Ordinal))
             throw new InvalidDataException(
-                "This is not an AhsAnnotate project file (.ahsa).");
+                "This is not an AnyInk project file (.anyink).");
         if (manifest.Version > CurrentVersion)
             throw new InvalidDataException(
-                $"This project was saved by a newer AhsAnnotate " +
+                $"This project was saved by a newer AnyInk " +
                 $"(project format v{manifest.Version}). Update the app to open it.");
 
         byte[] document = ReadEntry(zip, DocumentEntry(manifest))

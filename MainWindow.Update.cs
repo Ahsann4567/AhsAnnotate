@@ -73,22 +73,22 @@ public partial class MainWindow
                 case UpdateCheckStatus.NoAsset:
                     if (MessageBox.Show(this,
                             $"A new version (v{result.LatestVersion}) is available, but it has " +
-                            "no downloadable AhsAnnotate.exe.\n\nOpen the GitHub release page?",
-                            "AhsAnnotate update", MessageBoxButton.YesNo,
+                            "no downloadable AnyInk.exe.\n\nOpen the GitHub release page?",
+                            "AnyInk update", MessageBoxButton.YesNo,
                             MessageBoxImage.Information) == MessageBoxResult.Yes)
                         OpenInBrowser(result.ReleasePageUrl ?? UpdateService.ReleasesPageUrl);
                     break;
                 case UpdateCheckStatus.UpToDate:
                     MessageBox.Show(this,
-                        $"You are up to date — AhsAnnotate v{UpdateService.CurrentVersion} " +
+                        $"You are up to date — AnyInk v{UpdateService.CurrentVersion} " +
                         "is the latest version.\n\nসর্বশেষ version-ই চলছে।",
-                        "AhsAnnotate update", MessageBoxButton.OK, MessageBoxImage.Information);
+                        "AnyInk update", MessageBoxButton.OK, MessageBoxImage.Information);
                     break;
                 default:
                     MessageBox.Show(this,
                         "Could not check for updates (no internet connection?).\n\n" +
                         "Update check করা যায়নি, internet আছে কি না দেখুন।",
-                        "AhsAnnotate update", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        "AnyInk update", MessageBoxButton.OK, MessageBoxImage.Warning);
                     break;
             }
         }
@@ -98,7 +98,7 @@ public partial class MainWindow
             if (!_closing)
                 MessageBox.Show(this,
                     "Could not check for updates.\n\n" + ex.Message,
-                    "AhsAnnotate update", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "AnyInk update", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
@@ -247,7 +247,7 @@ public partial class MainWindow
             {
                 // E.g. installed under Program Files without admin rights.
                 ShowUpdateFallback(info, downloaded,
-                    "AhsAnnotate cannot replace its own file here (the folder is not writable).");
+                    "AnyInk cannot replace its own file here (the folder is not writable).");
                 return;
             }
 
@@ -319,11 +319,11 @@ public partial class MainWindow
             var answer = MessageBox.Show(this,
                 reason + "\n\n" +
                 "Your annotations are autosaved. To update manually:\n" +
-                "1. Close AhsAnnotate.\n" +
-                $"2. Replace the old AhsAnnotate.exe with this downloaded file:\n{downloaded}\n" +
-                "3. Open AhsAnnotate again.\n\n" +
+                "1. Close AnyInk.\n" +
+                $"2. Replace the old AnyInk.exe with this downloaded file:\n{downloaded}\n" +
+                "3. Open AnyInk again.\n\n" +
                 "Or download the latest version from GitHub.\n\nOpen the release page?",
-                "AhsAnnotate update", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                "AnyInk update", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (answer == MessageBoxResult.Yes)
                 OpenInBrowser(info.ReleasePageUrl);
         }

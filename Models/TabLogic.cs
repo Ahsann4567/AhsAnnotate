@@ -50,6 +50,21 @@ public static class TabLogic
         return Math.Clamp(closedIndex, 0, remaining - 1);
     }
 
+    /// <summary>
+    /// Index after stepping <paramref name="direction"/> tabs from
+    /// <paramref name="currentIndex"/> among <paramref name="count"/>
+    /// tabs, wrapping around both ends: next past the last tab lands
+    /// on the first, prev before the first lands on the last (the
+    /// fullscreen ⏪/⏩ tab buttons and Ctrl+Tab share this).
+    /// -1 when there are no tabs.
+    /// </summary>
+    public static int WrapIndex(int currentIndex, int direction, int count)
+    {
+        if (count <= 0) return -1;
+        int next = (currentIndex + direction) % count;
+        return next < 0 ? next + count : next;
+    }
+
     /// <summary>Short tab title: file name without extension, capped so
     /// many tabs stay readable; project tabs get a ◆ marker.</summary>
     public static string TitleFor(string? displayName, bool isProject,

@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <AssemblyName>AnyInk</AssemblyName>
+    <RootNamespace>AhsAnnotate</RootNamespace>
+    <Version>0.5.3</Version>
+    <AssemblyVersion>0.5.3.0</AssemblyVersion>
+    <FileVersion>0.5.3.0</FileVersion>
+    <Product>AnyInk</Product>
+    <Title>AnyInk — Annotate PDFs, your way</Title>
+    <Description>Free open-source PDF annotation for Windows. Your page. Your zoom. Your ink.</Description>
+    <Authors>AhsAn (Ahsanul Haque)</Authors>
+    <Company>AhsAn</Company>
+    <Copyright>Copyright (c) 2026 AhsAn (Ahsanul Haque)</Copyright>
+    <ApplicationIcon>Assets\AnyInk.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <!-- Headless logic tests live under tools/ and build separately. -->
+  <ItemGroup>
+    <Compile Remove="tools\**\*.cs" />
+    <Content Remove="tools\**\*" />
+    <None Remove="tools\**\*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PDFtoImage" Version="5.2.1" />
+    <PackageReference Include="PdfSharpCore" Version="1.3.67" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\icon.png" />
+    <Resource Include="Assets\creator.jpg" />
+    <Resource Include="Assets\pdf.ico" />
+    <Resource Include="Assets\project.ico" />
+    <None Remove="Assets\AnyInk.ico" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- Keep the single-file exe lean: never bundle .pdb symbol files
+       (libSkiaSharp.pdb alone is ~80 MB). -->
+  <Target Name="RemovePublishPdbs" BeforeTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <_PdbFiles Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+      <ResolvedFileToPublish Remove="@(_PdbFiles)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

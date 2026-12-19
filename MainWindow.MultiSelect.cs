@@ -153,6 +153,143 @@ public partial class MainWindow
         e.Handled = true;
     }
 
+
+    // ----- Thumbnail drag reorder (mouse + touch) -----
+    // Press a slide, drag it to its new place, release: the page
+    // sequence reorders (1 -> 5, 5 -> 1, anywhere), ink travels with
+    // the page by stable id, export follows the new order, Ctrl+Z
+    // undoes. A plain tap still navigates / toggles checks as before;
+    // drag only starts past a threshold so taps and panel scroll
+    // intent stay intact. While dragging, the target slot highlights
+    // and the panel auto-scrolls near its edges.
+    private int _thumbDragFrom = -1;
+    private int _thumbDragTarget = -1;
+    private Point _thumbDragStart;
+    private bool _thumbDragging;
+    private ListBoxItem? _thumbDragItem;
+
+    private void ApplyPageMove(int from, int to)
+    {
+        int current = PageSequence.MovePage(_pages, from, to, _page);
+        if (current < 0) return;
+        AfterSequenceChanged(current);
+    }
+
+    private void MovePageTo(int from, int to)
+    {
+        if (_doc == null || from == to) return;
+        int current = PageSequence.MovePage(_pages, from, to, _page);
+        if (current < 0) return;
+        PushUndo(new UndoEntry(new(), new(), Move: (from, to)));
+        AfterSequenceChanged(current);
+        ScheduleAutosave();
+    }
+
+    private int ThumbIndexAt(Point pos)
+    {
+        if (ThumbsList == null) return -1;
+        var hit = System.Windows.Media.VisualTreeHelper.HitTest(ThumbsList, pos);
+        var item = FindAncestor<ListBoxItem>(hit?.VisualHit);
+        return item?.DataContext is ThumbItem t ? t.Index : -1;
+    }
+
+    private void ThumbDragBegin(Point pos, object? source)
+    {
+        _thumbDragFrom = -1; _thumbDragging = false; _thumbDragTarget = -1;
+        if (_thumbSelectMode || _doc == null || _pages.Count < 2) return;
+        if (FindAncestor<Button>(source as DependencyObject) != null) return;
+        var item = FindAncestor<ListBoxItem>(source as DependencyObject);
+        if (item?.DataContext is not ThumbItem thumb) return;
+        _thumbDragFrom = thumb.Index;
+        _thumbDragTarget = thumb.Index;
+        _thumbDragStart = pos;
+        _thumbDragItem = item;
+    }
+
+    private bool ThumbDragMove(Point pos)
+    {
+        if (_thumbDragFrom < 0 || ThumbsList == null) return false;
+        if (!_thumbDragging)
+        {
+            if ((pos - _thumbDragStart).Length < 14) return false;
+            _thumbDragging = true;
+            _suppressThumbSelection = true;
+            if (_thumbDragItem != null) _thumbDragItem.Opacity = 0.55;
+        }
+        // Auto-scroll near panel edges so a long move (1 -> 20) works.
+        var scroll = FindAncestor<System.Windows.Controls.ScrollViewer>(
+            ThumbsList) ?? FindDescendantScroll(ThumbsList);
+        if (scroll != null)
+        {
+            if (pos.Y < 46) scroll.LineUp();
+            else if (pos.Y > ThumbsList.ActualHeight - 46) scroll.LineDown();
+        }
+        int target = ThumbIndexAt(pos);
+        if (target >= 0 && target != _thumbDragTarget)
+        {
+            _thumbDragTarget = target;
+            // Highlight the slot the slide will land in.
+            ThumbsList.SelectedIndex = target;
+        }
+        return true;
+    }
+
+    private static System.Windows.Controls.ScrollViewer? FindDescendantScroll(
+        DependencyObject root)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper
+                 .GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is System.Windows.Controls.ScrollViewer sv) return sv;
+            var found = FindDescendantScroll(child);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private bool ThumbDragEnd()
+    {
+        bool wasDragging = _thumbDragging;
+        int from = _thumbDragFrom, to = _thumbDragTarget;
+        if (_thumbDragItem != null) _thumbDragItem.Opacity = 1;
+        _thumbDragFrom = -1; _thumbDragging = false;
+        _thumbDragTarget = -1; _thumbDragItem = null;
+        if (!wasDragging) return false;
+        _suppressThumbSelection = false;
+        if (from >= 0 && to >= 0 && from != to) MovePageTo(from, to);
+        else UpdatePageUi(); // restore selection highlight
+        return true;
+    }
+
+    private void ThumbsList_DragMouseDown(object sender, MouseButtonEventArgs e) =>
+        ThumbDragBegin(e.GetPosition(ThumbsList), e.OriginalSource);
+
+    private void ThumbsList_DragMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        if (ThumbDragMove(e.GetPosition(ThumbsList))) e.Handled = true;
+    }
+
+    private void ThumbsList_DragMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (ThumbDragEnd()) e.Handled = true;
+    }
+
+    private void ThumbsList_DragTouchDown(object? sender, TouchEventArgs e) =>
+        ThumbDragBegin(e.GetTouchPoint(ThumbsList).Position, e.OriginalSource);
+
+    private void ThumbsList_DragTouchMove(object? sender, TouchEventArgs e)
+    {
+        if (ThumbDragMove(e.GetTouchPoint(ThumbsList).Position))
+            e.Handled = true; // dragging a slide, not scrolling the panel
+    }
+
+    private void ThumbsList_DragTouchUp(object? sender, TouchEventArgs e)
+    {
+        if (ThumbDragEnd()) e.Handled = true;
+    }
+
     private void SetThumbChecked(int index, bool isChecked)
     {
         if (index < 0 || index >= _pages.Count) return;

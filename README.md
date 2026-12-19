@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="Assets/icon.png" width="96" alt="AhsAnnotate icon"/>
+<img src="Assets/icon.png" width="96" alt="AnyInk icon"/>
 
-# AhsAnnotate
+# AnyInk
 
 **Your page. Your zoom. Your ink.**
 
@@ -12,11 +12,11 @@ A free, open-source PDF annotation app for Windows 10 and 11, built for teaching
 
 </div>
 
-## Why AhsAnnotate?
+## Why AnyInk?
 
 Annotate a portrait A4 PDF on a landscape monitor and most tools shrink the page
 into a small compact rectangle in the middle of the screen, with wasted space on
-both sides. AhsAnnotate breaks that limitation:
+both sides. AnyInk breaks that limitation:
 
 - **Fit Width by default** — the page fills the full width of your 1920×1080 or 4K
   monitor. Scroll or drag to move through it. The page is never forced small.
@@ -59,7 +59,7 @@ both sides. AhsAnnotate breaks that limitation:
 
 ### Annotating
 - Open **PDF** files and **images** (PNG, JPG, BMP, GIF, WebP). Fully
-  self-contained: AhsAnnotate never requires any other software.
+  self-contained: AnyInk never requires any other software.
 - View modes: **Fit Width**, **Fit Page**, **Free Zoom**, plus manual zoom
   − / % / + in the toolbar, Ctrl+mouse-wheel zoom anchored at the cursor,
   middle-mouse pan. Portrait A4 still opens Fit Width, filling the screen.
@@ -156,7 +156,7 @@ both sides. AhsAnnotate breaks that limitation:
   erase, undo or move, atomically (tmp + replace) with the previous good
   copy kept as `.bak`; a corrupt autosave falls back to the backup.
 - **Crash recovery**: a session journal remembers the library, active file
-  and page. If AhsAnnotate or the PC crashes, next startup offers to restore
+  and page. If AnyInk or the PC crashes, next startup offers to restore
   the previous library with annotations. Opening a file whose annotation
   came back shows a suggestion banner: export the annotated PDF now, or Later.
 - **Export annotated PDF**: exports exactly the live page sequence —
@@ -173,7 +173,7 @@ both sides. AhsAnnotate breaks that limitation:
   `Esc` exit/close, `Ctrl+O` open, `Ctrl+W` close tab/file (file
   stays in the library), `Ctrl+Tab` switch tab, `Ctrl+S` save
   project, `Ctrl+Shift+S` save project as.
-- **Editable project file (.ahsa)**: **Project** button (top bar) or
+- **Editable project file (.anyink)**: **Project** button (top bar) or
   `Ctrl+S` saves the document *and* its annotations together — embedded
   PDF/image, page sequence, ink and page images in one file. Open it
   on another PC (Open dialog, drag-and-drop, double-click after
@@ -182,11 +182,11 @@ both sides. AhsAnnotate breaks that limitation:
   still autosaved and recovered on reopen.
 - **Desktop shortcut + Open with**: first run offers a Desktop shortcut;
   the top-bar **Shortcut** button creates/repairs it anytime and adds
-  AhsAnnotate to the PDF and .ahsa right-click "Open with" menus
+  AnyInk to the PDF and .anyink right-click "Open with" menus
   (per-user only, your default PDF app is untouched).
 - **Close file** (← Close button or `Ctrl+W`): autosaves and returns to
   the start screen without quitting; the file stays in the library.
-- **About** (top bar / start screen): who made AhsAnnotate and why,
+- **About** (top bar / start screen): who made AnyInk and why,
   version, license and credits.
 - **Hideable toolbar**: tap the six dots on the toolbar (or `Ctrl+H`)
   and it collapses into a small round pen bubble on the left side — drag
@@ -199,7 +199,7 @@ both sides. AhsAnnotate breaks that limitation:
   click Screen again to return exactly where you were, fullscreen,
   page, zoom and toolbar restored. Pen, highlighter, eraser, laser,
   palm erase, undo, clear, a screenshot-with-ink button (saved to
-  `Pictures\AhsAnnotate`), and a fast **＋ Slide** button that
+  `Pictures\AnyInk`), and a fast **＋ Slide** button that
   inserts the annotated screenshot as a new page after the current
   slide (annotatable and exported with the document). `Esc` or the
   ● button shrinks to a small floating bubble (ink preserved) so
@@ -221,36 +221,36 @@ both sides. AhsAnnotate breaks that limitation:
 
 ## The name
 
-**AhsAnnotate** = **AhsAn** + **Annotate**. The creator's name, AhsAn, shares its
-"An" with Annotate: *Ahs**An**notate*. "Ahsan" also means *the best / most
-beautiful* — annotate, beautifully.
+**AnyInk** — any ink, on any page: pen, brush, highlighter, shapes and
+geometry over your PDFs, slides and screen. (Earlier releases were called
+AhsAnnotate; old .ahsa project files still open.)
 
 Created by **AhsAn (Ahsanul Haque)**.
 
 ## Download
 
-Two ways to get AhsAnnotate from the
-[Releases](https://github.com/Ahsann4567/AhsAnnotate/releases) page.
+Two ways to get AnyInk from the
+[Releases](https://github.com/Ahsann4567/AnyInk/releases) page.
 Windows 10/11 (64-bit); neither needs a .NET runtime install.
 
 ### Install (recommended)
 
-Download **`AhsAnnotate-Setup.exe`** and run it. It installs just for your
+Download **`AnyInk-Setup.exe`** and run it. It installs just for your
 user account (no admin password) into
-`%LocalAppData%\Programs\AhsAnnotate`, adds a Start Menu shortcut, and can
+`%LocalAppData%\Programs\AnyInk`, adds a Start Menu shortcut, and can
 add a Desktop shortcut and a PDF right-click "Open with" entry (your
 default PDF app is not changed). Uninstall any time from Windows Settings.
 In-app updates keep working because the install folder is writable.
 
 ### Portable
 
-Download **`AhsAnnotate.exe`** — a single self-contained file. Put it
+Download **`AnyInk.exe`** — a single self-contained file. Put it
 anywhere and run it; no installation. On first run it offers to create a
 Desktop shortcut and the PDF "Open with" entry.
 
 ## Updating
 
-AhsAnnotate updates itself from inside the app. A few seconds after startup
+AnyInk updates itself from inside the app. A few seconds after startup
 it quietly checks the GitHub Releases page (silent if you are offline — it
 never blocks annotating); you can also click **Update** in the top bar any
 time to check manually. The current version is shown next to the app name.
@@ -258,15 +258,15 @@ time to check manually. The current version is shown next to the app name.
 When a newer version exists, a banner offers **Update now** or **Later**
 (Later remembers that version and won't nag again until an even newer one
 comes out). Update now downloads the new exe to
-`%AppData%\AhsAnnotate\updates\` with progress and cancel, verifies it, then
+`%AppData%\AnyInk\updates\` with progress and cancel, verifies it, then
 asks to restart: annotations are autosaved, the portable exe is replaced in
 place (the old one is kept as `.old` until the swap succeeds), and
-AhsAnnotate relaunches with your file. If the exe lives somewhere not
+AnyInk relaunches with your file. If the exe lives somewhere not
 writable (e.g. Program Files), the app says so, keeps the downloaded file,
 and offers to open the release page instead.
 
 If anything ever goes wrong, details are written to
-`%AppData%\AhsAnnotate\error.log` (with the app version and stack trace),
+`%AppData%\AnyInk\error.log` (with the app version and stack trace),
 so a bug report can include that file.
 
 ## Build from source
@@ -274,8 +274,8 @@ so a bug report can include that file.
 Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 
 ```powershell
-git clone https://github.com/Ahsann4567/AhsAnnotate.git
-cd AhsAnnotate
+git clone https://github.com/Ahsann4567/AnyInk.git
+cd AnyInk
 dotnet build -c Release
 dotnet run -c Release
 ```
@@ -304,7 +304,7 @@ See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - Text boxes
 - Two-page / continuous scroll view
 - PPTX support only if a self-contained renderer becomes viable;
-  AhsAnnotate will never require PowerPoint or LibreOffice.
+  AnyInk will never require PowerPoint or LibreOffice.
 
 ## License
 

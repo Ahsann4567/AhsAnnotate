@@ -17,7 +17,7 @@ namespace AhsAnnotate;
 /// Transparent full-screen annotation overlay for bubble mode: draw over
 /// a browser, video or any app. Ink lives in screen DIP coordinates and
 /// survives minimize-to-bubble until cleared. Esc returns to the bubble;
-/// ✕ returns to the AhsAnnotate main window (document untouched).
+/// ✕ returns to the AnyInk main window (document untouched).
 /// </summary>
 /// <summary>Annotated screenshot ready to insert as a slide: PNG
 /// bytes for storage plus the captured bitmap itself, so the new
@@ -55,7 +55,7 @@ public partial class ScreenAnnotateWindow : Window
     private readonly List<(Button Button, double Thickness)> _thicknessButtons = new();
     private static readonly string[] Palette =
         { "#FFDC2626", "#FF2563EB", "#FF16A34A", "#FFF97316", "#FF111827", "#FFFFFFFF", "#FFFACC15" };
-    private static readonly double[] Thicknesses = { 2.0, 3.5, 6.0 };
+    private static readonly double[] Thicknesses = { 2.0, 4.5, 9.0 };
 
     // Undo entries: strokes added by an action, strokes removed by it.
     private readonly Stack<(List<Stroke> Added, List<Stroke> Removed)> _undo = new();
@@ -208,8 +208,13 @@ public partial class ScreenAnnotateWindow : Window
                 Margin = new Thickness(3),
                 Fill = new SolidColorBrush(
                     (Color)ColorConverter.ConvertFromString(colorHex)),
-                Stroke = new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)),
+                Stroke = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)),
                 StrokeThickness = 1,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 5, ShadowDepth = 1.6,
+                    Opacity = 0.5, Color = Colors.Black
+                },
             };
             var button = new Button
             {
@@ -236,8 +241,8 @@ public partial class ScreenAnnotateWindow : Window
             double captured = thickness;
             var dot = new Ellipse
             {
-                Width = thickness * 2.4,
-                Height = thickness * 2.4,
+                Width = Math.Min(22, thickness * 2.4),
+                Height = Math.Min(22, thickness * 2.4),
                 Fill = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -248,11 +253,10 @@ public partial class ScreenAnnotateWindow : Window
                 Content = dot,
                 ToolTip = "Thickness",
             };
-            button.Click += (_, _) =>
-            {
-                _thickness = captured;
-                UpdateThicknessButtons();
-            };
+            void Apply() { _thickness = captured; UpdateThicknessButtons(); }
+            button.PreviewMouseLeftButtonDown += (_, e) => { Apply(); e.Handled = true; };
+            button.PreviewTouchDown += (_, e) => { Apply(); e.Handled = true; };
+            button.Click += (_, _) => Apply();
             _thicknessButtons.Add((button, thickness));
             OvThicknessPanel.Children.Add(button);
         }
@@ -601,7 +605,7 @@ public partial class ScreenAnnotateWindow : Window
 
     /// <summary>
     /// Captures desktop + ink and either saves a PNG to
-    /// Pictures\AhsAnnotate or inserts it as a slide page.
+    /// Pictures\AnyInk or inserts it as a slide page.
     ///
     /// Root cause of the old "Screenshot failed": the capture relied on
     /// BitBlt with CAPTUREBLT including the layered overlay, then
@@ -645,7 +649,7 @@ public partial class ScreenAnnotateWindow : Window
 
             string folder = IOPath.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-                "AhsAnnotate");
+                "AnyInk");
             Directory.CreateDirectory(folder);
             string path = IOPath.Combine(folder,
                 ScreenInkLogic.ScreenshotFileName(DateTime.Now));
@@ -655,8 +659,8 @@ public partial class ScreenAnnotateWindow : Window
                         ScreenInkLogic.ScreenshotFileName(DateTime.Now)) + $"-{n}.png");
             await File.WriteAllBytesAsync(path, png);
             ShowStatus(addToSlides
-                ? "No document open — screenshot saved: Pictures\\AhsAnnotate\\" + IOPath.GetFileName(path)
-                : "Screenshot saved: Pictures\\AhsAnnotate\\" + IOPath.GetFileName(path));
+                ? "No document open — screenshot saved: Pictures\\AnyInk\\" + IOPath.GetFileName(path)
+                : "Screenshot saved: Pictures\\AnyInk\\" + IOPath.GetFileName(path));
         }
         catch (Exception ex)
         {

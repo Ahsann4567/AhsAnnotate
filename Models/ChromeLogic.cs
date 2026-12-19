@@ -171,6 +171,16 @@ public static class ChromeLogic
     /// seconds, e.g. "5:18:42 PM" (teacher confirmed: keep format).</summary>
     public static string FormatClock(DateTime now) =>
         now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture);
+
+    /// <summary>Fullscreen cursor rule (teacher): while writing, no
+    /// cursor/icon at all — only ink. Otherwise the pointer shows so
+    /// he can see where the mouse is, and hides only after a few
+    /// seconds idle in fullscreen; any move brings it back. Windowed
+    /// mode never idle-hides.</summary>
+    public const double CursorIdleHideMs = 3000;
+    public static bool ShouldHideCursor(bool fullscreen, bool writing,
+                                        double idleMs) =>
+        writing || (fullscreen && idleMs >= CursorIdleHideMs);
 }
 
 /// <summary>

@@ -75,7 +75,8 @@ public partial class MainWindow : Window
     private sealed record UndoEntry(List<Stroke> Added, List<Stroke> Removed,
                                     List<TransformItem>? Transforms = null,
                                     PageOp? Page = null,
-                                    List<PageOp>? Pages = null);
+                                    List<PageOp>? Pages = null,
+                                    (int From, int To)? Move = null);
 
     private readonly string? _initialFile;
 
@@ -122,6 +123,8 @@ public partial class MainWindow : Window
         FitPageBtn ??= FindName("FitPageBtn") as Button;
         FreeZoomBtn ??= FindName("FreeZoomBtn") as Button;
         ToolbarFitBtn ??= FindName("ToolbarFitBtn") as Button;
+        PrevTabBtn ??= FindName("PrevTabBtn") as Button;
+        NextTabBtn ??= FindName("NextTabBtn") as Button;
         UndoBtn ??= FindName("UndoBtn") as Button;
         RedoBtn ??= FindName("RedoBtn") as Button;
         ZoomLabel ??= FindName("ZoomLabel") as TextBlock;
@@ -165,6 +168,10 @@ public partial class MainWindow : Window
         HlRecentLabel ??= FindName("HlRecentLabel") as TextBlock;
         CurrentColorPreview ??= FindName("CurrentColorPreview") as Border;
         HlCurrentColorPreview ??= FindName("HlCurrentColorPreview") as Border;
+        ShapeColorWheelControl ??= FindName("ShapeColorWheelControl") as Controls.ColorWheel;
+        ShapeBrightnessSlider ??= FindName("ShapeBrightnessSlider") as Slider;
+        ShapeHexBox ??= FindName("ShapeHexBox") as TextBox;
+        ShapeCurrentColorPreview ??= FindName("ShapeCurrentColorPreview") as Border;
         AboutOverlay ??= FindName("AboutOverlay") as Border;
         AboutVersionText ??= FindName("AboutVersionText") as TextBlock;
         ThumbSelectBtn ??= FindName("ThumbSelectBtn") as Button;
@@ -273,6 +280,7 @@ public partial class MainWindow : Window
         // slide panel hide at once; tapping pen again reopens options.
         Canvas.WritingStarted += (_, _) =>
         {
+            UpdateCursorVisibility(); // no cursor while writing
             ClosePopovers();
             if (ThumbsPanel != null)
                 ThumbsPanel.Visibility = Visibility.Collapsed;
@@ -308,7 +316,7 @@ public partial class MainWindow : Window
         {
             Title = "Open PDFs, images or projects (select many)",
             Multiselect = true,
-            Filter = "PDF, images and projects|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ahsa|PDF files|*.pdf|Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|AhsAnnotate project|*.ahsa|All files|*.*"
+            Filter = "PDF, images and projects|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.anyink;*.ahsa|PDF files|*.pdf|Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|AnyInk project|*.anyink;*.ahsa|All files|*.*"
         };
         if (dialog.ShowDialog(this) == true && dialog.FileNames.Length > 0)
             await AddPathsAsync(dialog.FileNames, recursiveFolders: false, activate: true);
@@ -740,7 +748,7 @@ public partial class MainWindow : Window
                 MessageBox.Show(this,
                     "At least one page must remain — not every page can be deleted.\n\n" +
                     "অন্তত একটা page থাকতেই হবে।",
-                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+                    "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         int target = PageSequence.TargetAfterMultiDelete(clean, _page, _pages.Count);
@@ -1031,9 +1039,12 @@ public partial class MainWindow : Window
                 Height = _prevBounds.Height;
             }
             TopBar.Visibility = Visibility.Visible;
+            // _fullscreen must clear BEFORE RefreshTabBar: it hides the
+            // bar while _fullscreen is true, so refreshing first left
+            // the tab bar collapsed after exiting fullscreen.
+            _fullscreen = false;
             RefreshTabBar(); // tab bar back: switch tabs windowed
             Canvas.ShiftOffset(0, -_fullscreenShiftApplied);
-            _fullscreen = false;
             RestoreUpdateBanner();
             ReclampAfterResize();
 
@@ -1041,12 +1052,16 @@ public partial class MainWindow : Window
                 SetLockMode(MoveLock.Free);
         }
         AnchorToolbar(); // fixed bottom-centre in both modes
+        _lastMouseMoveAt = DateTime.UtcNow;
+        UpdateCursorVisibility();
         SetToolButtonActive(FullscreenBtn, _fullscreen);
         // Fit lives beside the zoom controls in fullscreen (the top
         // bar with its Fit segment is hidden there).
         if (ToolbarFitBtn != null)
             ToolbarFitBtn.Visibility = _fullscreen
                 ? Visibility.Visible : Visibility.Collapsed;
+        // ⏪/⏩ tab buttons live beside zoom in fullscreen only.
+        UpdateFullscreenTabButtons();
     }
 
     /// <summary>After the window resize settles, re-clamp the page offset
@@ -1118,12 +1133,12 @@ public partial class MainWindow : Window
             var strokes = _strokes.ToList();
             await Task.Run(() => ExportService.ExportPdf(doc, pages, strokes, dialog.FileName));
             MessageBox.Show(this, "Annotated PDF saved:\n" + dialog.FileName,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "PDF export failed.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }
     }
@@ -1147,12 +1162,12 @@ public partial class MainWindow : Window
             var strokes = _strokes.ToList();
             await Task.Run(() => ExportService.ExportPagePng(doc, entry, strokes, dialog.FileName));
             MessageBox.Show(this, "Page image saved:\n" + dialog.FileName,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "PNG export failed.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { SetBusy(false); }
     }
@@ -1170,6 +1185,14 @@ public partial class MainWindow : Window
     {
         if (_undo.Count == 0) return;
         var entry = _undo.Pop();
+        if (entry.Move is { } move)
+        {
+            ApplyPageMove(move.To, move.From);
+            _redo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
         if (entry.Pages is { } pageOps)
         {
             ApplyPageOps(pageOps, undo: true);
@@ -1205,6 +1228,14 @@ public partial class MainWindow : Window
     {
         if (_redo.Count == 0) return;
         var entry = _redo.Pop();
+        if (entry.Move is { } move)
+        {
+            ApplyPageMove(move.From, move.To);
+            _undo.Push(entry);
+            UpdateUndoButtons();
+            ScheduleAutosave();
+            return;
+        }
         if (entry.Pages is { } pageOps)
         {
             ApplyPageOps(pageOps, undo: false);

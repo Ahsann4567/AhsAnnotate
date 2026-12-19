@@ -1,7 +1,7 @@
 <Window x:Class="AhsAnnotate.BubbleWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AhsAnnotate bubble"
+        Title="AnyInk bubble"
         Width="68" Height="68"
         WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="Transparent"

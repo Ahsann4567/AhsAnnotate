@@ -23,9 +23,12 @@ public static class InkDynamics
     {
         double p = Math.Clamp(pressure, 0.05, 1);
         double speed = Math.Max(0, speedPtPerMs);
+        // Gentle velocity thinning (v0.5.0): the old brush factor
+        // collapsed width on fast moves and felt scratchy on the
+        // board; Note brush keeps a living but steadier line.
         double factor = profile == InkProfile.Brush
-            ? Math.Clamp(1.12 - speed * 0.34, 0.38, 1.12)
-            : Math.Clamp(1.05 - speed * 0.16, 0.62, 1.05);
+            ? Math.Clamp(1.08 - speed * 0.20, 0.52, 1.08)
+            : Math.Clamp(1.04 - speed * 0.11, 0.70, 1.04);
         return Math.Clamp(p * factor, 0.05, 1);
     }
 

@@ -14,7 +14,7 @@ namespace AhsAnnotate.Services;
 public static class ShellIntegration
 {
     public static string ExePath =>
-        Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AhsAnnotate.exe");
+        Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AnyInk.exe");
 
     public static string DesktopDir
     {
@@ -53,7 +53,7 @@ public static class ShellIntegration
                 Set(link, "TargetPath", exe);
                 Set(link, "WorkingDirectory", ShellLogic.WorkingDirectory(exe));
                 Set(link, "IconLocation", ShellLogic.ShortcutIconLocation(exe));
-                Set(link, "Description", "AhsAnnotate — Your page. Your zoom. Your ink.");
+                Set(link, "Description", "AnyInk — Your page. Your zoom. Your ink.");
                 Invoke(link, "Save");
             }
             finally { try { Marshal.FinalReleaseComObject(link); } catch { /* COM cleanup */ } }
@@ -62,8 +62,8 @@ public static class ShellIntegration
     }
 
     /// <summary>
-    /// Registers AhsAnnotate in the PDF "Open with" list for the current
-    /// user (right-click a PDF → Open with → AhsAnnotate). Rewriting the
+    /// Registers AnyInk in the PDF "Open with" list for the current
+    /// user (right-click a PDF → Open with → AnyInk). Rewriting the
     /// values also refreshes the path after the exe moves. The user's
     /// default PDF app is left exactly as it was.
     /// </summary>
@@ -77,22 +77,54 @@ public static class ShellIntegration
                     "Registry key could not be created: " + keyPath);
             key.SetValue(name, value);
         }
+        string pdfIcon = ExtractIcon(ShellLogic.PdfIconFileName);
+        string projectIcon = ExtractIcon(ShellLogic.ProjectIconFileName);
         SetKey(ShellLogic.ProgIdKey, "", ShellLogic.ProgIdDescription);
-        SetKey(ShellLogic.ProgIdIconKey, "", ShellLogic.DefaultIcon(exe));
+        SetKey(ShellLogic.ProgIdIconKey, "",
+               pdfIcon.Length > 0 ? ShellLogic.IconFileValue(pdfIcon)
+                                  : ShellLogic.DefaultIcon(exe));
         SetKey(ShellLogic.ProgIdCommandKey, "", ShellLogic.OpenCommand(exe));
         SetKey(ShellLogic.PdfOpenWithKey, ShellLogic.ProgId, "");
-        // .ahsa projects open the same way (double-click / Open with).
+        // .anyink projects open the same way (double-click / Open
+        // with); legacy .ahsa files register under the same ProgId.
         SetKey(ShellLogic.ProjectProgIdKey, "",
                ShellLogic.ProjectProgIdDescription);
         SetKey(ShellLogic.ProjectProgIdIconKey, "",
-               ShellLogic.DefaultIcon(exe));
+               projectIcon.Length > 0
+                   ? ShellLogic.IconFileValue(projectIcon)
+                   : ShellLogic.DefaultIcon(exe));
         SetKey(ShellLogic.ProjectProgIdCommandKey, "",
                ShellLogic.OpenCommand(exe));
         SetKey(ShellLogic.ProjectOpenWithKey, ShellLogic.ProjectProgId, "");
+        SetKey(ShellLogic.LegacyProjectOpenWithKey,
+               ShellLogic.ProjectProgId, "");
 
         // Tell Explorer the association list changed so "Open with"
         // picks it up without a sign-out.
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>Extracts a bundled file-type icon (WPF resource) to
+    /// %AppData%/AnyInk/icons so Explorer can use it as DefaultIcon.
+    /// Returns "" on failure (caller falls back to the exe icon).</summary>
+    private static string ExtractIcon(string fileName)
+    {
+        try
+        {
+            string dest = ShellLogic.IconPath(
+                AnnotationStore.AppDataDir, fileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var uri = new Uri(
+                "pack://application:,,,/Assets/" + fileName,
+                UriKind.Absolute);
+            var info = System.Windows.Application.GetResourceStream(uri);
+            if (info == null) return "";
+            using var input = info.Stream;
+            using var output = File.Create(dest);
+            input.CopyTo(output);
+            return dest;
+        }
+        catch { return ""; }
     }
 
     private static object? Invoke(object target, string method, params object[] args) =>

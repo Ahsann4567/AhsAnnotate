@@ -42,11 +42,12 @@ public partial class MainWindow
         }
     }
 
-    private readonly List<(Button Button, Ellipse Dot, int Slot)> _frontDots = new();
+    private readonly List<(Button Button, Ellipse Dot, Ellipse Ring, int Slot)> _frontDots = new();
     private readonly List<(Button Button, Border Swatch, int Slot)> _slotButtons = new();
-    private readonly List<(Button Button, int Index)> _thicknessButtons = new();
+    private readonly List<(Button Button, Ellipse Dot, int Index)> _thicknessButtons = new();
     private readonly List<(Button Button, PenType Type)> _penTypeButtons = new();
     private readonly List<Shape> _penAccentShapes = new();
+    private readonly List<Path> _penSampleStrokes = new();
     private readonly List<Shape> _hlAccentShapes = new();
     private Button? _laserTrayButton;
     private Button? _highlighterTrayButton;
@@ -275,22 +276,58 @@ public partial class MainWindow
 
     private Button MakeFrontDot(int slot)
     {
+        // Same 40x40 footprint as every other toolbar button (the
+        // old 30x30 button + 19px dot looked small and plain beside
+        // them). Polished colour circle: soft drop depth, thin
+        // inner rim, gloss highlight, and an outer selection ring.
+        var ring = new Ellipse
+        {
+            Width = 32, Height = 32,
+            Fill = Brushes.Transparent,
+            Stroke = Brushes.Transparent,
+            StrokeThickness = 2.2,
+            IsHitTestVisible = false
+        };
         var dot = new Ellipse
         {
-            Width = 19, Height = 19,
+            Width = 25, Height = 25,
             Fill = BrushOf(_palette[slot]),
-            Stroke = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
-            StrokeThickness = 1
+            Stroke = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)),
+            StrokeThickness = 1,
+            IsHitTestVisible = false,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 5, ShadowDepth = 1.6,
+                Opacity = 0.5, Color = Colors.Black
+            }
         };
+        var gloss = new Ellipse
+        {
+            Width = 11, Height = 7,
+            Margin = new Thickness(0, -11, 6, 0),
+            Fill = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+            IsHitTestVisible = false
+        };
+        var face = new Grid { Width = 34, Height = 34 };
+        face.Children.Add(ring);
+        face.Children.Add(dot);
+        face.Children.Add(gloss);
+        foreach (UIElement child in face.Children)
+        {
+            if (child is FrameworkElement fe)
+            {
+                fe.HorizontalAlignment = HorizontalAlignment.Center;
+                fe.VerticalAlignment = VerticalAlignment.Center;
+            }
+        }
         var button = new Button
         {
             Style = (Style)Resources["ToolButton"],
-            Width = 30, Height = 30,
-            Content = dot,
+            Content = face,
             ToolTip = "Front colour — tap to use; edit it in the pen popover"
         };
         button.Click += (_, _) => SelectSlot(slot);
-        _frontDots.Add((button, dot, slot));
+        _frontDots.Add((button, dot, ring, slot));
         return button;
     }
 
@@ -346,17 +383,18 @@ public partial class MainWindow
 
     private void UpdateColorDots()
     {
-        foreach (var (button, dot, slot) in _frontDots)
+        foreach (var (button, dot, ring, slot) in _frontDots)
         {
             dot.Fill = BrushOf(_palette[slot]);
             bool active = slot == SelectedSlot;
             button.Background = active
                 ? (Brush)Application.Current.Resources["HoverBrush"]
                 : Brushes.Transparent;
-            dot.Stroke = active
+            // Selection = clean white outer ring around the circle;
+            // the circle itself keeps its thin dark rim always.
+            ring.Stroke = active
                 ? Brushes.White
-                : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
-            dot.StrokeThickness = active ? 2.2 : 1;
+                : Brushes.Transparent;
         }
         foreach (var (_, swatch, slot) in _slotButtons)
         {
@@ -370,6 +408,8 @@ public partial class MainWindow
         // Pen tray accents + preview dots follow the ink colour.
         foreach (var shape in _penAccentShapes)
             shape.Fill = BrushOf(_color);
+        foreach (var sample in _penSampleStrokes)
+            sample.Stroke = BrushOf(_color);
         foreach (var shape in _hlAccentShapes)
             shape.Fill = BrushOf(_highlighterColor);
         if (PenPreviewDot != null) PenPreviewDot.Fill = BrushOf(_color);
@@ -412,9 +452,7 @@ public partial class MainWindow
         if (Canvas?.EyedropperArmed == true)
         {
             Canvas.EyedropperArmed = false;
-            Canvas.Cursor = _tool == ToolKind.Pointer ? Cursors.Hand
-                : _tool == ToolKind.Select ? Cursors.Arrow
-                : _tool == ToolKind.Lasso ? Cursors.Cross : Cursors.None;
+            UpdateCursorVisibility();
         }
     }
 
@@ -453,24 +491,37 @@ public partial class MainWindow
         var circle = new Ellipse
         {
             Width = dot, Height = dot, Fill = Brushes.White,
+            IsHitTestVisible = false, // whole button is the target
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
+        string[] names = { "Small", "Medium", "Large" };
         var button = new Button
         {
-            Style = (Style)Resources["ToolButton"],
-            Width = 40, Height = 40,
+            Style = (Style)Application.Current.Resources["ToolButton"],
+            Width = 44, Height = 44,
             Content = circle,
-            ToolTip = "Thickness: small / medium / large (active tool)"
+            ToolTip = $"{names[index]} thickness " +
+                $"(pen {InkPalette.PenThicknessPresets[index]:0.#} / " +
+                $"highlighter {InkPalette.HighlighterThicknessPresets[index]:0.#})"
         };
-        button.Click += (_, _) =>
+        void Apply()
         {
             if (_tool == ToolKind.Highlighter)
                 SetHighlighterThickness(InkPalette.HighlighterThicknessPresets[index]);
             else
                 SetPenThickness(InkPalette.PenThicknessPresets[index]);
-        };
-        _thicknessButtons.Add((button, index));
+        }
+        // Apply on PRESS (mouse, stylus, touch), not only on Click:
+        // on the smartboard a tap that moves a hair never raises
+        // Click, which made the circles feel dead. Click stays as
+        // keyboard/accessibility path; applying twice is idempotent.
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        { Apply(); e.Handled = true; };
+        button.PreviewTouchDown += (_, e) =>
+        { Apply(); e.Handled = true; };
+        button.Click += (_, _) => Apply();
+        _thicknessButtons.Add((button, circle, index));
         return button;
     }
 
@@ -550,8 +601,13 @@ public partial class MainWindow
             hl ? InkPalette.HighlighterThicknessPresets
                : InkPalette.PenThicknessPresets,
             hl ? _highlighterThickness : _thickness);
-        foreach (var (button, index) in _thicknessButtons)
+        foreach (var (button, dot, index) in _thicknessButtons)
+        {
             SetToolButtonActive(button, index == active);
+            dot.Fill = index == active
+                ? Brushes.White
+                : (Brush)Application.Current.Resources["AccentSoftBrush"];
+        }
     }
 
     // ----- Realistic pen tray (Note-style, no PRO badges) -----
@@ -573,9 +629,16 @@ public partial class MainWindow
             _ => "Fountain pen — classic pressure ink",
         };
         var content = new StackPanel();
-        var visual = MakePenVisual(type);
-        visual.HorizontalAlignment = HorizontalAlignment.Center;
+        // Note-style tray: big standing pen (like the geometry icons'
+        // size) with a sample stroke under it showing the ink feel.
+        var visual = new Viewbox
+        {
+            Width = 62, Height = 108, Stretch = Stretch.Uniform,
+            Child = MakePenVisual(type),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
         content.Children.Add(visual);
+        content.Children.Add(MakePenSample(type));
         content.Children.Add(new TextBlock
         {
             Text = name, FontSize = 10.5, Foreground = Brushes.White,
@@ -689,6 +752,36 @@ public partial class MainWindow
                 Place(canvas, fountainBand, 14.5, 37);
                 break;
         }
+        return canvas;
+    }
+
+    /// <summary>Sample ink stroke under each tray pen, Note-style:
+    /// pencil thin/light, fountain swelling, brush wide pointed
+    /// taper, marker bold flat. Follows the chosen ink colour.</summary>
+    private System.Windows.Controls.Canvas MakePenSample(PenType type)
+    {
+        var canvas = new System.Windows.Controls.Canvas
+            { Width = 76, Height = 24, HorizontalAlignment =
+              HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
+        double width = type switch
+        {
+            PenType.Pencil => 1.6,
+            PenType.Brush => 6.5,
+            PenType.Marker => 8,
+            _ => 3.2,
+        };
+        var path = new Path
+        {
+            Data = Geometry.Parse(
+                "M4,17 C20,4 34,22 48,10 C58,2 66,8 72,6"),
+            Stroke = BrushOf(_color),
+            StrokeThickness = width,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Opacity = type == PenType.Pencil ? 0.75 : 1,
+        };
+        _penSampleStrokes.Add(path);
+        canvas.Children.Add(path);
         return canvas;
     }
 
@@ -827,13 +920,7 @@ public partial class MainWindow
         if (Canvas != null)
         {
             Canvas.Tool = tool;
-            Canvas.Cursor = tool switch
-            {
-                ToolKind.Pointer => Cursors.Hand,
-                ToolKind.Select => Cursors.Arrow,
-                ToolKind.Lasso => Cursors.Cross,
-                _ => Cursors.None  // nothing while writing: only the ink
-            };
+            UpdateCursorVisibility();
             // Select and Lasso share the selection: switching between
             // them keeps the group for move/resize/duplicate/delete.
             if (tool is not (ToolKind.Select or ToolKind.Lasso))
@@ -943,11 +1030,13 @@ public partial class MainWindow
 
     // ----- Colour wheel + hex + recent (both popovers, same slots) -----
 
-    private ColorWheel[] Wheels => new[] { ColorWheelControl, HlColorWheelControl }
+    private ColorWheel[] Wheels => new[]
+        { ColorWheelControl, HlColorWheelControl, ShapeColorWheelControl }
         .Where(w => w != null).Cast<ColorWheel>().ToArray();
-    private Slider[] BrightnessSliders => new[] { BrightnessSlider, HlBrightnessSlider }
+    private Slider[] BrightnessSliders => new[]
+        { BrightnessSlider, HlBrightnessSlider, ShapeBrightnessSlider }
         .Where(s => s != null).Cast<Slider>().ToArray();
-    private TextBox[] HexBoxes => new[] { HexBox, HlHexBox }
+    private TextBox[] HexBoxes => new[] { HexBox, HlHexBox, ShapeHexBox }
         .Where(t => t != null).Cast<TextBox>().ToArray();
 
     private void InitColorWheel()
@@ -1032,6 +1121,8 @@ public partial class MainWindow
                 CurrentColorPreview.Background = BrushOf(_color);
             if (HlCurrentColorPreview != null)
                 HlCurrentColorPreview.Background = BrushOf(_highlighterColor);
+            if (ShapeCurrentColorPreview != null)
+                ShapeCurrentColorPreview.Background = BrushOf(_color);
         }
         finally { _syncingColor = false; }
     }
@@ -1159,7 +1250,7 @@ public partial class MainWindow
     }
 
     private void AboutGitHub_Click(object sender, RoutedEventArgs e) =>
-        OpenInBrowser("https://github.com/Ahsann4567/AhsAnnotate");
+        OpenInBrowser("https://github.com/Ahsann4567/AnyInk");
 
     // ----- Air Command-style radial quick menu -----
 

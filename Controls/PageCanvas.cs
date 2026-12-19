@@ -213,21 +213,28 @@ public sealed partial class PageCanvas : FrameworkElement
     // current stroke for each sample: ink feels fast on the board.
     private readonly DrawingVisual _baseVisual = new();
     private readonly DrawingVisual _liveInkVisual = new();
+    private readonly DrawingVisual _predictedVisual = new();
     private readonly DrawingVisual _liveVisual = new();
     private readonly DrawingVisual _overlayVisual = new();
     private bool _baseDirty = true;
     private void MarkInkDirty() => _baseDirty = true;
-    protected override int VisualChildrenCount => 4;
+    protected override int VisualChildrenCount => 5;
     protected override Visual GetVisualChild(int index) => index switch
     {
         0 => _baseVisual,
         1 => _liveInkVisual,
-        2 => _liveVisual,
+        2 => _predictedVisual,
+        3 => _liveVisual,
         _ => _overlayVisual
     };
 
-    // Incremental live-ink state (see AppendLiveInk).
-    private int _liveRenderedCount;
+    // Incremental live-ink state (see AppendLiveInk). Curve
+    // segments are emitted one raw sample behind the hand (a
+    // midpoint-quadratic segment needs its next sample); the
+    // remaining tip + prediction redraw in place each sample.
+    private bool _liveStarted;
+    private int _liveCurveIndex = 1; // next segment centre to emit
+    private InkPoint? _liveTipCenter; // last emitted curve point
     private (double X, double Y) _livePrevLeft, _livePrevRight;
     private double _livePrevHalf;
     private double _liveArcLength;
@@ -245,6 +252,7 @@ public sealed partial class PageCanvas : FrameworkElement
     {
         AddVisualChild(_baseVisual);
         AddVisualChild(_liveInkVisual);
+        AddVisualChild(_predictedVisual);
         AddVisualChild(_liveVisual);
         AddVisualChild(_overlayVisual);
         ClipToBounds = true;
@@ -637,79 +645,177 @@ public sealed partial class PageCanvas : FrameworkElement
         AppendLiveInk();
     }
 
+    /// <summary>True while ink/shape/erase drag is in progress
+    /// (cursor must be invisible then: only the ink).</summary>
+    public bool IsInkActive => _drag is DragMode.Draw or DragMode.Shape
+        or DragMode.Erase;
+
     private void ClearLiveInk()
     {
+        using (_predictedVisual.RenderOpen()) { }
         _liveInkVisual.Children.Clear();
-        _liveRenderedCount = 0;
+        _liveStarted = false;
+        _liveCurveIndex = 1;
+        _liveTipCenter = null;
         _liveArcLength = 0;
         _livePrevHalf = 0;
     }
 
-    /// <summary>Appends ribbon slices for samples not yet rendered.
-    /// Each slice is its own tiny visual sharing the previous slice's
-    /// edge exactly; a joint disc covers the outer gap on turns.</summary>
+    /// <summary>
+    /// Appends final-quality curve segments for samples not yet
+    /// rendered. Root cause of the old "pixels while writing, smooth
+    /// after lift": live ink was straight ribbon quads between raw
+    /// samples — mouse samples are sparse, so fast strokes were
+    /// polygons with a staircase edge, while the committed stroke
+    /// got midpoint-quadratic smoothing. Now each segment is the
+    /// SAME midpoint-quadratic curve the committed stroke uses
+    /// (InkSmoothing.SegmentSamples, ~1 pt subdivision, sharp
+    /// corners preserved), drawn as ONE filled ribbon polygon per
+    /// segment so it anti-aliases as a single vector shape in page
+    /// coordinates at any zoom. Segments emit one sample behind the
+    /// hand; DrawLiveTip covers the remaining tip + prediction as
+    /// a smooth curve, redrawn in place. Still O(new samples).
+    /// </summary>
     private void AppendLiveInk()
     {
         var stroke = _liveStroke;
         if (stroke == null || stroke.Points.Count == 0) return;
         var pts = stroke.Points;
 
-        if (_liveRenderedCount == 0)
+        if (!_liveStarted)
         {
             var first = pts[0];
             _livePrevHalf = LiveHalfWidth(first, 0);
             _livePrevLeft = (first.X, first.Y - _livePrevHalf);
             _livePrevRight = (first.X, first.Y + _livePrevHalf);
-            _liveRenderedCount = 1;
+            _liveTipCenter = first.Clone();
+            _liveStarted = true;
             AddLiveVisual(dc => dc.DrawEllipse(
                 LiveBrush(LiveOpacity(first, first)), null,
                 new Point(first.X, first.Y),
                 _livePrevHalf, _livePrevHalf));
         }
 
-        for (int i = _liveRenderedCount; i < pts.Count; i++)
+        while (_liveCurveIndex <= pts.Count - 2)
         {
-            var prev = pts[i - 1];
-            var cur = pts[i];
-            double dx = cur.X - prev.X, dy = cur.Y - prev.Y;
-            double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1e-6) { _liveRenderedCount = i + 1; continue; }
-            _liveArcLength += len;
-            double nx = -dy / len, ny = dx / len;
-            double half = LiveHalfWidth(cur, _liveArcLength);
-            var left = (X: cur.X + nx * half, Y: cur.Y + ny * half);
-            var right = (X: cur.X - nx * half, Y: cur.Y - ny * half);
-            var prevLeft = _livePrevLeft;
-            var prevRight = _livePrevRight;
-            double prevHalf = _livePrevHalf;
-            var brush = LiveBrush(LiveOpacity(prev, cur));
-            AddLiveVisual(dc =>
-            {
-                var geo = new StreamGeometry { FillRule = FillRule.Nonzero };
-                using (var ctx = geo.Open())
-                {
-                    ctx.BeginFigure(
-                        new Point(prevLeft.X, prevLeft.Y), true, true);
-                    ctx.LineTo(new Point(left.X, left.Y), true, false);
-                    ctx.LineTo(new Point(right.X, right.Y), true, false);
-                    ctx.LineTo(new Point(prevRight.X, prevRight.Y),
-                               true, false);
-                }
-                geo.Freeze();
-                dc.DrawGeometry(brush, null, geo);
-                // No joint disc: slices share an exact edge, so the
-                // union is the ribbon itself; a disc would stack
-                // alpha and dot brush/highlighter ink at every joint.
-            });
-            _livePrevLeft = left;
-            _livePrevRight = right;
-            _livePrevHalf = half;
-            _liveRenderedCount = i + 1;
+            int c = _liveCurveIndex++;
+            var samples = InkSmoothing.SegmentSamples(
+                pts[c - 1], pts[c], pts[c + 1], isFirst: c == 1);
+            EmitLiveRibbon(samples);
         }
 
-        // Bake hundreds of slice visuals into one so a very long
+        // Bake hundreds of segment visuals into one so a very long
         // stroke does not grow the visual tree without bound.
-        if (_liveInkVisual.Children.Count > 240) BakeLiveInk();
+        if (_liveInkVisual.Children.Count > 160) BakeLiveInk();
+        DrawLiveTip();
+    }
+
+    /// <summary>Draws curve samples as one ribbon polygon visual,
+    /// continuing exactly from the previous segment's edge.</summary>
+    private void EmitLiveRibbon(List<InkPoint> samples)
+    {
+        if (samples.Count == 0 || _liveTipCenter == null) return;
+        var centers = new List<InkPoint> { _liveTipCenter };
+        centers.AddRange(samples);
+        var lefts = new List<(double X, double Y)> { _livePrevLeft };
+        var rights = new List<(double X, double Y)> { _livePrevRight };
+        double opacitySum = 0;
+        for (int i = 1; i < centers.Count; i++)
+        {
+            var prev = centers[i - 1];
+            var cur = centers[i];
+            double dx = cur.X - prev.X, dy = cur.Y - prev.Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            // Direction from neighbours so the normal turns
+            // gradually through the curve (no edge kinks).
+            var ahead = centers[Math.Min(centers.Count - 1, i + 1)];
+            double ddx = ahead.X - prev.X, ddy = ahead.Y - prev.Y;
+            double dlen = Math.Sqrt(ddx * ddx + ddy * ddy);
+            if (dlen < 1e-6) { ddx = 1; ddy = 0; dlen = 1; }
+            _liveArcLength += len;
+            double half = LiveHalfWidth(cur, _liveArcLength);
+            double nx = -ddy / dlen, ny = ddx / dlen;
+            lefts.Add((cur.X + nx * half, cur.Y + ny * half));
+            rights.Add((cur.X - nx * half, cur.Y - ny * half));
+            _livePrevHalf = half;
+            opacitySum += LiveOpacity(prev, cur);
+        }
+        var brush = LiveBrush(opacitySum / Math.Max(1, samples.Count));
+        AddLiveVisual(dc => DrawRibbonPolygon(dc, brush, lefts, rights));
+        _livePrevLeft = lefts[^1];
+        _livePrevRight = rights[^1];
+        _liveTipCenter = centers[^1].Clone();
+    }
+
+    private static void DrawRibbonPolygon(
+        DrawingContext dc, Brush brush,
+        List<(double X, double Y)> lefts,
+        List<(double X, double Y)> rights)
+    {
+        var geo = new StreamGeometry { FillRule = FillRule.Nonzero };
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(new Point(lefts[0].X, lefts[0].Y), true, true);
+            for (int i = 1; i < lefts.Count; i++)
+                ctx.LineTo(new Point(lefts[i].X, lefts[i].Y), true, false);
+            for (int i = rights.Count - 1; i >= 0; i--)
+                ctx.LineTo(new Point(rights[i].X, rights[i].Y), true, false);
+        }
+        geo.Freeze();
+        dc.DrawGeometry(brush, null, geo);
+    }
+
+    /// <summary>
+    /// Live tip (never stored): from the last emitted curve point
+    /// through the remaining raw samples to the velocity-predicted
+    /// point, as a smooth Catmull-Rom ribbon redrawn in place each
+    /// sample. The visible tip is final-quality curve, tracks the
+    /// hand between OS packets, and is replaced by real segments
+    /// as samples arrive; cleared on lift.
+    /// </summary>
+    private void DrawLiveTip()
+    {
+        using var dc = _predictedVisual.RenderOpen();
+        var stroke = _liveStroke;
+        if (stroke == null || _drag != DragMode.Draw ||
+            _liveTipCenter == null)
+            return;
+        var pts = stroke.Points;
+        var remaining = pts.Skip(Math.Max(1, _liveCurveIndex)).ToList();
+        var predicted = InkSmoothing.PredictPoint(pts);
+        var samples = InkSmoothing.LiveTipSamples(
+            _liveTipCenter, remaining, predicted);
+        if (samples.Count == 0) return;
+
+        var centers = new List<InkPoint> { _liveTipCenter };
+        centers.AddRange(samples);
+        var lefts = new List<(double X, double Y)> { _livePrevLeft };
+        var rights = new List<(double X, double Y)> { _livePrevRight };
+        double arc = _liveArcLength;
+        for (int i = 1; i < centers.Count; i++)
+        {
+            var prev = centers[i - 1];
+            var cur = centers[i];
+            double dx = cur.X - prev.X, dy = cur.Y - prev.Y;
+            arc += Math.Sqrt(dx * dx + dy * dy);
+            var ahead = centers[Math.Min(centers.Count - 1, i + 1)];
+            double ddx = ahead.X - prev.X, ddy = ahead.Y - prev.Y;
+            double dlen = Math.Sqrt(ddx * ddx + ddy * ddy);
+            if (dlen < 1e-6) { ddx = 1; ddy = 0; dlen = 1; }
+            // Tip narrows slightly into the prediction so it blends
+            // with the real segment that replaces it.
+            double taper = i == centers.Count - 1 && predicted != null
+                ? 0.82 : 1.0;
+            double half = LiveHalfWidth(cur, arc) * taper;
+            double nx = -ddy / dlen, ny = ddx / dlen;
+            lefts.Add((cur.X + nx * half, cur.Y + ny * half));
+            rights.Add((cur.X - nx * half, cur.Y - ny * half));
+        }
+        dc.PushTransform(new TranslateTransform(ViewOffset.X, ViewOffset.Y));
+        dc.PushTransform(new ScaleTransform(ViewScale, ViewScale));
+        DrawRibbonPolygon(dc,
+            LiveBrush(LiveOpacity(pts[^1], pts[^1])), lefts, rights);
+        dc.Pop(); dc.Pop();
     }
 
     private void AddLiveVisual(Action<DrawingContext> draw)

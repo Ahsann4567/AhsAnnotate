@@ -73,7 +73,7 @@ public partial class MainWindow
             Activate();
             MessageBox.Show(this,
                 "Screen annotate could not start.\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -104,9 +104,23 @@ public partial class MainWindow
     /// the overlay covers that monitor, taskbar included.</summary>
     private Rect BubbleMonitorRectDip()
     {
-        if (_bubble == null) return FullMonitorRectDip();
-        var centre = _bubble.PointToScreen(
-            new Point(_bubble.ActualWidth / 2, _bubble.ActualHeight / 2));
+        // First Screen click: bubble has never been shown, so it has no
+        // PresentationSource and PointToScreen throws "This Visual is
+        // not connected to a PresentationSource". The main window's
+        // monitor is the right one then (teacher just clicked Screen).
+        if (_bubble == null || !_bubble.IsVisible ||
+            PresentationSource.FromVisual(_bubble) == null)
+            return FullMonitorRectDip();
+        Point centre;
+        try
+        {
+            centre = _bubble.PointToScreen(
+                new Point(_bubble.ActualWidth / 2, _bubble.ActualHeight / 2));
+        }
+        catch (InvalidOperationException)
+        {
+            return FullMonitorRectDip(); // visual disconnected mid-call
+        }
         var pt = new POINT { X = (int)centre.X, Y = (int)centre.Y };
         IntPtr monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         var info = new MONITORINFO

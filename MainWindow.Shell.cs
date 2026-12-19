@@ -44,11 +44,11 @@ public partial class MainWindow
         catch { /* best effort */ }
 
         var answer = MessageBox.Show(this,
-            "Desktop-এ AhsAnnotate-এর shortcut তৈরি করবেন?\n" +
-            "তাহলে PDF-তে right-click → Open with → AhsAnnotate-ও পাবেন।\n\n" +
-            "Create a Desktop shortcut for AhsAnnotate?\n" +
-            "This also adds AhsAnnotate to the PDF \"Open with\" menu.",
-            "AhsAnnotate", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "Desktop-এ AnyInk-এর shortcut তৈরি করবেন?\n" +
+            "তাহলে PDF-তে right-click → Open with → AnyInk-ও পাবেন।\n\n" +
+            "Create a Desktop shortcut for AnyInk?\n" +
+            "This also adds AnyInk to the PDF \"Open with\" menu.",
+            "AnyInk", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Yes)
             CreateShortcutAndRegister(showResult: true);
     }
@@ -65,17 +65,17 @@ public partial class MainWindow
             if (showResult)
                 MessageBox.Show(this,
                     "Desktop shortcut তৈরি হয়েছে।\n" +
-                    "এখন PDF-তে right-click → Open with → AhsAnnotate দিয়েও খুলতে পারবেন।\n\n" +
+                    "এখন PDF-তে right-click → Open with → AnyInk দিয়েও খুলতে পারবেন।\n\n" +
                     "Desktop shortcut created. You can also open PDFs via " +
-                    "right-click → Open with → AhsAnnotate.",
-                    "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Information);
+                    "right-click → Open with → AnyInk.",
+                    "AnyInk", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
             ErrorLog.Append(ex, "CreateShortcutAndRegister");
             MessageBox.Show(this,
                 "Shortcut তৈরি করা যায়নি।\n\n" + ex.Message,
-                "AhsAnnotate", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "AnyInk", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 }

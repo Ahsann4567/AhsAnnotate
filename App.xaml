@@ -241,6 +241,8 @@
         <Geometry x:Key="IconRedo">M15,14 L20,9 L15,4 M20,9 L9.5,9 a5.5,5.5 0 0 0 0,11 L13,20</Geometry>
         <Geometry x:Key="IconPrev">M15,18 L9,12 L15,6</Geometry>
         <Geometry x:Key="IconNext">M9,18 L15,12 L9,6</Geometry>
+        <Geometry x:Key="IconPrevTab">M18.5,18 L12.5,12 L18.5,6 M11.5,18 L5.5,12 L11.5,6</Geometry>
+        <Geometry x:Key="IconNextTab">M5.5,18 L11.5,12 L5.5,6 M12.5,18 L18.5,12 L12.5,6</Geometry>
         <Geometry x:Key="IconFullscreen">M8,3 L5,3 a2,2 0 0 0 -2,2 L3,8 M21,8 L21,5 a2,2 0 0 0 -2,-2 L16,3 M16,21 L19,21 a2,2 0 0 0 2,-2 L21,16 M3,16 L3,19 a2,2 0 0 0 2,2 L8,21</Geometry>
         <Geometry x:Key="IconOpen">M3,7 a2,2 0 0 1 2,-2 L9,5 L11,7 L19,7 a2,2 0 0 1 2,2 L21,17 a2,2 0 0 1 -2,2 L5,19 a2,2 0 0 1 -2,-2 Z</Geometry>
         <Geometry x:Key="IconExport">M12,3 L12,15 M7,10 L12,15 L17,10 M4,19 L20,19</Geometry>

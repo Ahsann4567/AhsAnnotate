@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Headless logic tests for the pure Models (no WPF): run with
        dotnet run (project tools/LogicTests) on any OS. Excluded from
-       the app build in AhsAnnotate.csproj. -->
+       the app build in AnyInk.csproj. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -28,5 +28,6 @@
     <Compile Include="..\..\Services\AnnotationStore.cs" Link="AnnotationStore.cs" />
     <Compile Include="..\..\Services\ProjectFile.cs" Link="ProjectFile.cs" />
     <Compile Include="..\..\Services\ShellLogic.cs" Link="ShellLogic.cs" />
+    <Compile Include="..\..\Services\UpdateService.cs" Link="UpdateService.cs" />
   </ItemGroup>
 </Project>

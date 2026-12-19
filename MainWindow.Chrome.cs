@@ -53,6 +53,7 @@ public partial class MainWindow
             ToolbarPill.MouseLeftButtonUp += Pill_MouseLeftButtonUp;
         }
         AnchorToolbar();
+        InitCursorVisibility();
         InitResponsive();
         if (Stage != null) Stage.SizeChanged += (_, _) => ClampChromeToStage();
         if (Canvas != null)
@@ -276,5 +277,45 @@ public partial class MainWindow
         var (_, r, g, b) = ColorMath.SplitHex(hex);
         ClockText.TextColor = System.Windows.Media.Color.FromRgb(r, g, b);
         ClockText.Shadow = shadow;
+    }
+}
+
+public partial class MainWindow
+{
+    // ----- Cursor visibility -----
+    // Writing: no cursor/icon, only ink. Not writing: pointer visible
+    // (teacher must see where the mouse is), auto-hiding after a few
+    // seconds idle in fullscreen; any mouse move shows it again.
+    private DispatcherTimer? _cursorTimer;
+    private DateTime _lastMouseMoveAt = DateTime.UtcNow;
+
+    private void InitCursorVisibility()
+    {
+        PreviewMouseMove += (_, _) =>
+        {
+            _lastMouseMoveAt = DateTime.UtcNow;
+            UpdateCursorVisibility();
+        };
+        _cursorTimer = new DispatcherTimer
+        { Interval = TimeSpan.FromMilliseconds(400) };
+        _cursorTimer.Tick += (_, _) => UpdateCursorVisibility();
+        _cursorTimer.Start();
+        UpdateCursorVisibility();
+    }
+
+    internal void UpdateCursorVisibility()
+    {
+        if (Canvas == null) return;
+        bool writing = Canvas.IsInkActive;
+        double idleMs = (DateTime.UtcNow - _lastMouseMoveAt).TotalMilliseconds;
+        if (ChromeLogic.ShouldHideCursor(_fullscreen, writing, idleMs))
+        {
+            Canvas.Cursor = Cursors.None;
+            return;
+        }
+        Canvas.Cursor = Canvas.EyedropperArmed ? Cursors.Cross
+            : _tool == ToolKind.Pointer ? Cursors.Hand
+            : _tool == ToolKind.Lasso ? Cursors.Cross
+            : Cursors.Arrow;
     }
 }

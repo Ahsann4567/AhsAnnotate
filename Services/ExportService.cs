@@ -65,7 +65,7 @@ public static class ExportService
         using var output = new PdfDocument();
         output.Info.Title = Path.GetFileNameWithoutExtension(doc.DisplayName) + " (annotated)";
         output.Info.Author = "AhsAn (Ahsanul Haque)";
-        output.Info.Creator = "AhsAnnotate";
+        output.Info.Creator = "AnyInk";
 
         var strokeList = strokes.ToList();
         PageSequence.AssignStrokePageIds(strokeList);

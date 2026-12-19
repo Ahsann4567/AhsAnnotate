@@ -52,20 +52,20 @@ public static class InkPalette
 
     // ----- Thickness: pen and highlighter are independent -----
 
-    public const double PenThicknessMin = 0.8;
-    public const double PenThicknessMax = 12.0;
+    public const double PenThicknessMin = 0.5;
+    public const double PenThicknessMax = 24.0;
     public const double PenThicknessDefault = 3.0;
 
-    public const double HighlighterThicknessMin = 4.0;
-    public const double HighlighterThicknessMax = 32.0;
+    public const double HighlighterThicknessMin = 2.0;
+    public const double HighlighterThicknessMax = 64.0;
     public const double HighlighterThicknessDefault = 14.0;
 
     /// <summary>Toolbar three circles, pen values (small/medium/large).</summary>
-    public static readonly double[] PenThicknessPresets = { 1.8, 3.0, 5.0 };
+    public static readonly double[] PenThicknessPresets = { 2.0, 4.5, 9.0 };
 
     /// <summary>Same three toolbar circles while the highlighter is the
     /// active tool: its own small/medium/large, around the old fixed 14.</summary>
-    public static readonly double[] HighlighterThicknessPresets = { 8.0, 14.0, 22.0 };
+    public static readonly double[] HighlighterThicknessPresets = { 10.0, 20.0, 36.0 };
 
     public static double ClampPenThickness(double value) =>
         double.IsFinite(value)
@@ -91,5 +91,5 @@ public static class InkPalette
     /// in PDF points, inside the popover's preview circle: grows with
     /// the slider, clamped so it never bursts the circle.</summary>
     public static double PreviewDotDiameter(double effectiveWidthPt) =>
-        Math.Clamp(effectiveWidthPt * 3.0, 3.0, 38.0);
+        Math.Clamp(2.0 + effectiveWidthPt * 1.6, 3.0, 38.0);
 }

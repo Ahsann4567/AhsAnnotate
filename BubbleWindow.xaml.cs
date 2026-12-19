@@ -29,7 +29,7 @@ public partial class BubbleWindow : Window
         var menu = new ContextMenu();
         var open = new MenuItem { Header = "Annotate over screen" };
         open.Click += (_, _) => Tapped?.Invoke();
-        var back = new MenuItem { Header = "Back to AhsAnnotate" };
+        var back = new MenuItem { Header = "Back to AnyInk" };
         back.Click += (_, _) => BackToAppRequested?.Invoke();
         var exit = new MenuItem { Header = "Exit bubble mode" };
         exit.Click += (_, _) => ExitModeRequested?.Invoke();
