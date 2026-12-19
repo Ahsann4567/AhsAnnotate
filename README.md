@@ -20,8 +20,8 @@ both sides. AhsAnnotate breaks that limitation:
 
 - **Fit Width by default** — the page fills the full width of your 1920×1080 or 4K
   monitor. Scroll or drag to move through it. The page is never forced small.
-- **Your zoom, your position** — click with the pointer tool to zoom in exactly
-  where you clicked, Alt/right-click to zoom out, drag to position the page.
+- **Your zoom, your position** — toolbar / Ctrl+wheel zoom, drag to position
+  the page; pointer-tool swipe right/left changes slide, up/down scrolls.
   That zoom and position stay **fixed** when you switch to the pen, change
   pages, or enter fullscreen. Nothing ever auto-refits behind your back.
 - **Neat, clean fullscreen** — the whole screen is just the PDF and a floating

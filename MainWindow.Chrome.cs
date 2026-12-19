@@ -26,7 +26,7 @@ public partial class MainWindow
         if (Toolbar == null) return;
         Toolbar.HorizontalAlignment = HorizontalAlignment.Center;
         Toolbar.VerticalAlignment = VerticalAlignment.Bottom;
-        Toolbar.Margin = new Thickness(0, 0, 0, 14);
+        Toolbar.Margin = new Thickness(0); // flush with the bottom edge
     }
 
     private bool _pillDragging;

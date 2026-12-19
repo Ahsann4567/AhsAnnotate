@@ -130,6 +130,26 @@ public static class ChromeLogic
         return Math.Clamp(desiredLeft, margin, maxLeft);
     }
 
+    /// <summary>
+    /// Pointer-tool slide swipe (teacher's rule: ডানে দিলে ডানে,
+    /// বামে দিলে বামে — swipe/drag right goes to the next slide,
+    /// left to the previous). Returns +1 (next), -1 (previous) or 0
+    /// (not a swipe). A swipe must travel at least 56 DIP, be clearly
+    /// horizontal (|dx| >= 1.35|dy|, so vertical Fit Width scrolling
+    /// never changes slides), and be either long (110+ DIP) or quick
+    /// (260+ DIP/s flick). One call = one slide; the caller fires once
+    /// per press.
+    /// </summary>
+    public static int SwipeSlideDirection(double dx, double dy, double elapsedMs)
+    {
+        double ax = Math.Abs(dx), ay = Math.Abs(dy);
+        if (ax < 56) return 0;
+        if (ax < ay * 1.35) return 0;
+        double velocity = ax / Math.Max(1, elapsedMs) * 1000;
+        if (ax < 110 && velocity < 260) return 0;
+        return dx > 0 ? 1 : -1;
+    }
+
     /// <summary>Clock text from Windows system time, 12-hour with
     /// seconds, e.g. "5:18:42 PM" (teacher confirmed: keep format).</summary>
     public static string FormatClock(DateTime now) =>

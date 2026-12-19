@@ -108,6 +108,7 @@ public partial class MainWindow : Window
         FitWidthBtn ??= FindName("FitWidthBtn") as Button;
         FitPageBtn ??= FindName("FitPageBtn") as Button;
         FreeZoomBtn ??= FindName("FreeZoomBtn") as Button;
+        ToolbarFitBtn ??= FindName("ToolbarFitBtn") as Button;
         UndoBtn ??= FindName("UndoBtn") as Button;
         RedoBtn ??= FindName("RedoBtn") as Button;
         ZoomLabel ??= FindName("ZoomLabel") as TextBlock;
@@ -167,7 +168,6 @@ public partial class MainWindow : Window
         ToolbarContent ??= FindName("ToolbarContent") as StackPanel;
         AppTitleText ??= FindName("AppTitleText") as TextBlock;
         FileChipBorder ??= FindName("FileChipBorder") as Border;
-        DeletePageText ??= FindName("DeletePageText") as TextBlock;
         OpenBtn ??= FindName("OpenBtn") as Button;
         OpenBtnText ??= FindName("OpenBtnText") as TextBlock;
     }
@@ -239,6 +239,14 @@ public partial class MainWindow : Window
             GoToPage(target, direction);
         };
         Canvas.RadialMenuRequested += ShowRadialMenu;
+        // Writing starts -> pen/colour window, other popovers and the
+        // slide panel hide at once; tapping pen again reopens options.
+        Canvas.WritingStarted += (_, _) =>
+        {
+            ClosePopovers();
+            if (ThumbsPanel != null)
+                ThumbsPanel.Visibility = Visibility.Collapsed;
+        };
         }
 
         if (Stage != null) Stage.SizeChanged += (_, _) =>
@@ -530,6 +538,8 @@ public partial class MainWindow : Window
             _thumbs.Add(new ThumbItem
             {
                 Index = i,
+                ThumbHeight = Math.Clamp(184.0 * entry.HeightPt /
+                    Math.Max(1, entry.WidthPt), 72, 264),
                 PageId = entry.Id,
                 Number = i + 1,
                 Label = entry.IsBlank ? $"{i + 1} +" : (i + 1).ToString(),
@@ -793,8 +803,18 @@ public partial class MainWindow : Window
         SelectTool(ToolKind.Pointer);
     }
 
+    /// <summary>Toolbar Fit (fullscreen): cycles Fit Width / Fit Page
+    /// so the teacher can refit mid-presentation without exiting.</summary>
+    private void ToolbarFit_Click(object sender, RoutedEventArgs e) =>
+        ApplyFit(_mode == ViewMode.FitWidth ? ViewMode.FitPage : ViewMode.FitWidth);
+
     private void UpdateSegButtons()
     {
+        SetToolButtonActive(ToolbarFitBtn, _mode is ViewMode.FitWidth or ViewMode.FitPage);
+        if (ToolbarFitBtn != null)
+            ToolbarFitBtn.ToolTip = _mode == ViewMode.FitWidth
+                ? "Fit: Width now — tap for Fit Page"
+                : "Fit: tap for Fit Width, tap again for Fit Page";
         SetSeg(FitWidthBtn, _mode == ViewMode.FitWidth);
         SetSeg(FitPageBtn, _mode == ViewMode.FitPage);
         SetSeg(FreeZoomBtn, _mode == ViewMode.Free);
@@ -936,6 +956,11 @@ public partial class MainWindow : Window
         }
         AnchorToolbar(); // fixed bottom-centre in both modes
         SetToolButtonActive(FullscreenBtn, _fullscreen);
+        // Fit lives beside the zoom controls in fullscreen (the top
+        // bar with its Fit segment is hidden there).
+        if (ToolbarFitBtn != null)
+            ToolbarFitBtn.Visibility = _fullscreen
+                ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>After the window resize settles, re-clamp the page offset
@@ -1270,6 +1295,9 @@ public sealed class ThumbItem : INotifyPropertyChanged
     public int Number { get; init; }
     public string Label { get; init; } = "";
     public bool IsBlank { get; init; }
+    /// <summary>Card height matching the page aspect at 184 wide, so
+    /// the slide fills the thumbnail with no white gaps.</summary>
+    public double ThumbHeight { get; init; } = 188;
     public string TrashTag => "trash:" + Index;
     public string ColourTag => "colour:" + Index;
 

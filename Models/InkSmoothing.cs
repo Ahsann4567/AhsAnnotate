@@ -26,7 +26,7 @@ public static class InkSmoothing
         {
             var last = pts[^1];
             double dx = raw[i].X - last.X, dy = raw[i].Y - last.Y;
-            if (dx * dx + dy * dy >= 0.16)
+            if (dx * dx + dy * dy >= 0.0625)
                 pts.Add(raw[i].Clone());
         }
         pts.Add(raw[^1].Clone());
@@ -53,7 +53,7 @@ public static class InkSmoothing
             var p1 = pts[i];
             var p2 = Midpoint(pts[i], pts[i + 1]);
             double approxLen = Dist(p0, p1) + Dist(p1, p2);
-            int steps = Math.Clamp((int)Math.Ceiling(approxLen / 2.5), 2, 24);
+            int steps = Math.Clamp((int)Math.Ceiling(approxLen / 1.2), 2, 48);
             for (int s = 1; s <= steps; s++)
             {
                 double t = (double)s / steps;

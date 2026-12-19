@@ -86,22 +86,20 @@ public sealed class ScreenInkCanvas : FrameworkElement
             return;
         }
 
-        // Pressure-varying width: draw segment by segment with round caps,
-        // the same feel as page ink.
-        for (int i = 1; i < pts.Count; i++)
+        // One filled vector ribbon, same as page ink: smooth edges,
+        // no segment scalloping.
+        var smoothed = InkSmoothing.Smooth(pts);
+        var outline = InkGeometry.RibbonOutline(smoothed, stroke.Width / 0.8);
+        if (outline.Count < 3) return;
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
         {
-            double w = Math.Max(0.8,
-                stroke.Width * WidthScale((pts[i - 1].P + pts[i].P) / 2));
-            var pen = new Pen(brush, w)
-            {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round,
-                LineJoin = PenLineJoin.Round,
-            };
-            dc.DrawLine(pen,
-                new Point(pts[i - 1].X, pts[i - 1].Y),
-                new Point(pts[i].X, pts[i].Y));
+            ctx.BeginFigure(new Point(outline[0].X, outline[0].Y), true, true);
+            ctx.PolyLineTo(outline.Skip(1)
+                .Select(o => new Point(o.X, o.Y)).ToList(), true, false);
         }
+        geometry.Freeze();
+        dc.DrawGeometry(brush, null, geometry);
     }
 
     private static double WidthScale(double pressure) =>

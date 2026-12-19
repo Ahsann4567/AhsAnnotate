@@ -60,7 +60,8 @@ public partial class MainWindow
             if (winW <= 0 || winH <= 0) return;
 
             _topBarNaturalWidth = NaturalWidth(TopBarContent, _topBarNaturalWidth, 24);
-            _toolbarNaturalWidth = NaturalWidth(ToolbarContent, _toolbarNaturalWidth, 20);
+            // +68: room for the fullscreen Fit button beside zoom.
+            _toolbarNaturalWidth = NaturalWidth(ToolbarContent, _toolbarNaturalWidth, 68);
             _uiScale = ChromeLogic.UiScale(winW, winH,
                                            _topBarNaturalWidth,
                                            _toolbarNaturalWidth);
@@ -148,7 +149,7 @@ public partial class MainWindow
         pop.Width = ChromeLogic.ClampPanelWidth(designW, stageW);
         double left = ChromeLogic.ClampPopoverLeft(desiredLeft, pop.Width, stageW);
         pop.Margin = bottom
-            ? new Thickness(left, 0, 0, 76)
+            ? new Thickness(left, 0, 0, 64)
             : new Thickness(left, 12, 0, 0);
         pop.MaxHeight = Math.Max(220, stageH - 96);
     }

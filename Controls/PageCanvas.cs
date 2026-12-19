@@ -16,7 +16,7 @@ public sealed record TransformItem(Stroke Stroke, List<InkPoint> Before, double 
 /// Displays one page plus its ink and owns the view transform (scale + pan).
 ///
 /// CORE RULE: the transform changes ONLY through explicit user actions here
-/// (pointer click zoom, drag pan, wheel, toolbar zoom) or an explicit
+/// (pointer swipe/scroll, drag pan, wheel, toolbar zoom) or an explicit
 /// Fit Width / Fit Page request. Resizing the window, entering/leaving
 /// fullscreen, switching tools and changing pages never refit the page, so a
 /// portrait A4 page never shrinks compact on a landscape monitor.
@@ -62,6 +62,10 @@ public sealed partial class PageCanvas : FrameworkElement
     public event Action<Point>? RadialMenuRequested;
     /// <summary>Wheel asked for previous (-1) / next (+1) slide.</summary>
     public event Action<int>? PageChangeRequested;
+    /// <summary>Writing/ink input just started (pen, highlighter,
+    /// shapes, eraser, geometry ink): MainWindow auto-hides popovers
+    /// and the slide panel so nothing covers the writing.</summary>
+    public event EventHandler? WritingStarted;
     public event Action<List<TransformItem>>? SelectionTransformed;
     /// <summary>Selection set changed (MainWindow shows Duplicate/Delete bar).</summary>
     public event Action? SelectionChanged;
@@ -75,7 +79,8 @@ public sealed partial class PageCanvas : FrameworkElement
     private DragMode _drag = DragMode.None;
     private Stroke? _liveStroke;
     private bool _pointerMoved;
-    private bool _altAtDown;
+    private DateTime _downAt;
+    private bool _swipeFired;
     private Point _downPos;
     private Point _downOffset;
     private readonly List<Stroke> _erasedThisDrag = new();
@@ -158,13 +163,19 @@ public sealed partial class PageCanvas : FrameworkElement
     // Touch pan + inertia
     private int? _touchId;
     private Point _touchLast;
+    private Point _touchStart;
+    private DateTime _touchStartAt;
+    private bool _touchSwipeFired;
     private Vector _touchVelocity; // DIP per second
     private DateTime _touchLastAt;
     private bool _stylusDown;
 
-    // Palm erase (board duster): whole-hand rub erases ink.
+    // Palm erase (board duster): pen selected + hand rub = erase,
+    // hand lift = pen again (tool itself never changes).
     private readonly Dictionary<int, (Point Pos, double Size)> _touches = new();
-    private bool _palmActive;
+    private readonly PalmGestureMachine _palm = new();
+    private bool _palmActive => _palm.IsErasing;
+    private Point _touchStartOffset;
     private Point _palmPos;
     private double _palmRadius = 70;
     private readonly List<Stroke> _palmErased = new();
@@ -178,6 +189,9 @@ public sealed partial class PageCanvas : FrameworkElement
         ClipToBounds = true;
         Focusable = false;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+        // Vector ink must anti-alias (never EdgeMode.Aliased): smooth
+        // edges at any zoom/DPI, ink is geometry, not a bitmap.
+        RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
 
         _laserTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         _laserTimer.Tick += (_, _) =>
@@ -334,9 +348,9 @@ public sealed partial class PageCanvas : FrameworkElement
         return true;
     }
 
-    private void SetPanFromDrag(Point pos)
+    private void SetPanFromDrag(Point pos, bool horizontal = true)
     {
-        double dx = pos.X - _downPos.X;
+        double dx = horizontal ? pos.X - _downPos.X : 0;
         double dy = pos.Y - _downPos.Y;
         if (LockMode == MoveLock.Locked) return;
         if (LockMode == MoveLock.VerticalOnly) dx = 0;
@@ -753,7 +767,30 @@ public sealed partial class PageCanvas : FrameworkElement
     {
         _stylusDown = false;
         base.OnStylusUp(e);
+        // Hand may still be rubbing after the stylus lifts: its touch
+        // contacts were tracked all along, so the duster can start now
+        // without the teacher lifting and re-touching.
+        if (_touches.Count > 0) TryStartPalmErase();
     }
+
+    protected override void OnStylusLeave(StylusEventArgs e)
+    {
+        // Never let a stale stylus flag block touch/palm input forever.
+        if (_drag is not (DragMode.Draw or DragMode.Shape or DragMode.Erase))
+            _stylusDown = false;
+        base.OnStylusLeave(e);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        if (_drag == DragMode.None) _stylusDown = false;
+        base.OnLostMouseCapture(e);
+    }
+
+    /// <summary>Stylus is actively laying ink (suppresses palm erase).
+    /// Mere stylus-down state must not block hand-rub detection.</summary>
+    private bool StylusWriting => _stylusDown &&
+        _drag is DragMode.Draw or DragMode.Shape or DragMode.Erase;
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
@@ -764,7 +801,8 @@ public sealed partial class PageCanvas : FrameworkElement
         _downPos = pos;
         _downOffset = ViewOffset;
         _pointerMoved = false;
-        _altAtDown = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        _downAt = DateTime.UtcNow;
+        _swipeFired = false;
         _snapSegment = null;
 
         // Slide bitmap still loading: previous page is on screen, so ink
@@ -778,6 +816,8 @@ public sealed partial class PageCanvas : FrameworkElement
         }
 
         // Geometry-box tools win over ink tools while active.
+        if (Tool != ToolKind.Laser && ActiveGeoTool != GeoToolKind.None)
+            WritingStarted?.Invoke(this, EventArgs.Empty);
         if (Tool != ToolKind.Laser && GeometryMouseDown(pos, PressureOf(e)))
         {
             e.Handled = true;
@@ -801,6 +841,9 @@ public sealed partial class PageCanvas : FrameworkElement
         }
         else
         {
+            if (Tool is ToolKind.Pen or ToolKind.Highlighter
+                    or ToolKind.Shapes or ToolKind.Eraser)
+                WritingStarted?.Invoke(this, EventArgs.Empty);
             switch (Tool)
             {
                 case ToolKind.Pointer:
@@ -888,6 +931,28 @@ public sealed partial class PageCanvas : FrameworkElement
         switch (_drag)
         {
             case DragMode.PointerPan:
+                // Pointer tool: horizontal swipe changes slide (right =
+                // next, left = previous), vertical drag scrolls the
+                // tall page. No click-zoom any more (teacher removed
+                // it); toolbar / Ctrl+wheel zoom remain.
+                if ((pos - _downPos).Length > 5) _pointerMoved = true;
+                if (!_swipeFired)
+                {
+                    int dir = ChromeLogic.SwipeSlideDirection(
+                        pos.X - _downPos.X, pos.Y - _downPos.Y,
+                        (DateTime.UtcNow - _downAt).TotalMilliseconds);
+                    if (dir != 0)
+                    {
+                        _swipeFired = true;
+                        ViewOffset = ClampedOffset(_downOffset);
+                        NotifyViewChanged();
+                        PageChangeRequested?.Invoke(dir);
+                        return;
+                    }
+                }
+                if (_pointerMoved && !_swipeFired)
+                    SetPanFromDrag(pos, horizontal: false);
+                return;
             case DragMode.MiddlePan:
                 if ((pos - _downPos).Length > 5) _pointerMoved = true;
                 if (_pointerMoved) SetPanFromDrag(pos);
@@ -948,14 +1013,40 @@ public sealed partial class PageCanvas : FrameworkElement
             case DragMode.Draw:
                 if (_liveStroke != null && e.LeftButton == MouseButtonState.Pressed)
                 {
-                    var effective = _snapSegment != null ? SnapToEdge(pos) : pos;
-                    var p = ScreenToPage(effective);
-                    var last = _liveStroke.Points[^1];
-                    if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.35)
+                    // Collect EVERY stylus sample since the last event
+                    // (boards report faster than mouse-move): denser
+                    // points = smoother live curve, no faceting.
+                    bool added = false;
+                    if (e.StylusDevice != null && _snapSegment == null)
                     {
-                        _liveStroke.Points.Add(new InkPoint(p.X, p.Y, PressureOf(e)));
-                        InvalidateVisual();
+                        try
+                        {
+                            foreach (var sp in e.StylusDevice.GetStylusPoints(this))
+                            {
+                                var pp = ScreenToPage(new Point(sp.X, sp.Y));
+                                var l = _liveStroke.Points[^1];
+                                if (Math.Abs(pp.X - l.X) + Math.Abs(pp.Y - l.Y) > 0.15)
+                                {
+                                    _liveStroke.Points.Add(new InkPoint(pp.X, pp.Y,
+                                        Math.Clamp(sp.PressureFactor, 0.05, 1.0)));
+                                    added = true;
+                                }
+                            }
+                        }
+                        catch { /* fall through to single point */ }
                     }
+                    if (!added)
+                    {
+                        var effective = _snapSegment != null ? SnapToEdge(pos) : pos;
+                        var p = ScreenToPage(effective);
+                        var last = _liveStroke.Points[^1];
+                        if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) > 0.15)
+                        {
+                            _liveStroke.Points.Add(new InkPoint(p.X, p.Y, PressureOf(e)));
+                            added = true;
+                        }
+                    }
+                    if (added) InvalidateVisual();
                 }
                 return;
             case DragMode.Erase:
@@ -978,8 +1069,8 @@ public sealed partial class PageCanvas : FrameworkElement
         switch (_drag)
         {
             case DragMode.PointerPan:
-                if (!_pointerMoved && Tool == ToolKind.Pointer)
-                    ZoomAt(pos, _altAtDown ? 0.8 : 1.25); // click zoom (lock-aware)
+                // Click does nothing now: pointer is for swiping slides
+                // and scrolling; zoom lives on the toolbar/Ctrl+wheel.
                 break;
             case DragMode.Draw:
             case DragMode.Shape:
@@ -1052,8 +1143,6 @@ public sealed partial class PageCanvas : FrameworkElement
         {
             // Right-click cancels the compass: no ink, back to pen.
         }
-        else if (Tool == ToolKind.Pointer)
-            ZoomAt(pos, 0.8); // right-click = zoom out, anchored
         else if (Tool != ToolKind.Laser)
             RadialMenuRequested?.Invoke(pos); // Air Command-style quick menu
         e.Handled = true;
@@ -1158,8 +1247,9 @@ public sealed partial class PageCanvas : FrameworkElement
     }
 
     // ----- Touch: one finger pans (never draws), with inertia.
-    // Whole hand (3+ contacts, or one large palm contact) = duster:
-    // palm erase. Stylus contact never triggers it. -----
+    // Pen selected + 2-finger/hand rub = automatic eraser; lift = pen
+    // again. 3+ contacts or a large palm contact erase immediately.
+    // Active stylus writing suppresses it (resting hand is safe). -----
 
     private static double ContactSize(TouchEventArgs e, UIElement relativeTo)
     {
@@ -1173,32 +1263,48 @@ public sealed partial class PageCanvas : FrameworkElement
 
     protected override void OnTouchDown(TouchEventArgs e)
     {
-        if (_stylusDown) { base.OnTouchDown(e); return; } // stylus draws via mouse promotion
+        // Always track contacts, even while the stylus is down: if the
+        // stylus lifts mid-rub the hand is already known. Handled=true
+        // prevents mouse promotion, so a finger never draws stray ink
+        // with the pen tool.
         _inertiaTimer.Stop();
         var pos = e.GetTouchPoint(this).Position;
         _touches[e.TouchDevice.Id] = (pos, ContactSize(e, this));
         e.TouchDevice.Capture(this);
-        e.Handled = true; // prevents promotion to mouse (no accidental strokes)
+        e.Handled = true;
 
         if (TryStartPalmErase()) return;
+        if (_palm.IsCandidate || _touches.Count > 1)
+        {
+            // Second finger / palm candidate: stop panning and undo the
+            // small pan the first finger made, so the page does not jump
+            // while the teacher starts rubbing.
+            _touchId = null;
+            _touchVelocity = new Vector(0, 0);
+            if (ViewOffset != _touchStartOffset)
+            {
+                ViewOffset = _touchStartOffset;
+                NotifyViewChanged();
+            }
+            return;
+        }
         if (_touches.Count == 1)
         {
-            // One finger: pan, exactly as before.
+            // One finger: pan, exactly as before (never ink).
             _touchId = e.TouchDevice.Id;
             _touchLast = pos;
+            _touchStart = pos;
+            _touchStartOffset = ViewOffset;
+            _touchStartAt = DateTime.UtcNow;
+            _touchSwipeFired = false;
             _touchLastAt = DateTime.UtcNow;
             _touchVelocity = new Vector(0, 0);
-        }
-        else
-        {
-            // Two fingers: pause panning (third finger starts the duster).
-            _touchId = null;
         }
     }
 
     protected override void OnTouchMove(TouchEventArgs e)
     {
-        if (_stylusDown || !_touches.ContainsKey(e.TouchDevice.Id))
+        if (!_touches.ContainsKey(e.TouchDevice.Id))
         {
             base.OnTouchMove(e);
             return;
@@ -1209,6 +1315,7 @@ public sealed partial class PageCanvas : FrameworkElement
 
         if (_palmActive) { PalmEraseStep(); return; }
         if (TryStartPalmErase()) return;
+        if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming: no pan
         if (_touchId == null || e.TouchDevice.Id != _touchId) return;
         var now = DateTime.UtcNow;
         double dt = Math.Max(0.001, (now - _touchLastAt).TotalSeconds);
@@ -1216,6 +1323,26 @@ public sealed partial class PageCanvas : FrameworkElement
         _touchVelocity = _touchVelocity * 0.6 + (delta / dt) * 0.4;
         _touchLast = pos;
         _touchLastAt = now;
+        if (Tool == ToolKind.Pointer)
+        {
+            // Finger swipe with pointer tool changes slide, same rule
+            // as mouse/stylus; vertical finger drag scrolls.
+            if (!_touchSwipeFired)
+            {
+                int dir = ChromeLogic.SwipeSlideDirection(
+                    pos.X - _touchStart.X, pos.Y - _touchStart.Y,
+                    (now - _touchStartAt).TotalMilliseconds);
+                if (dir != 0)
+                {
+                    _touchSwipeFired = true;
+                    _touchVelocity = new Vector(0, 0);
+                    PageChangeRequested?.Invoke(dir);
+                    return;
+                }
+            }
+            if (!_touchSwipeFired) ApplyPanDelta(0, delta.Y);
+            return;
+        }
         ApplyPanDelta(delta.X, delta.Y); // lock-aware: vertical-only in fullscreen
     }
 
@@ -1227,13 +1354,16 @@ public sealed partial class PageCanvas : FrameworkElement
         if (_palmActive)
         {
             // Rub session ends when the hand fully lifts; one undo unit.
+            // Tool was never switched, so the pen is live again at once.
             if (_touches.Count == 0) EndPalmErase();
             else PalmEraseStep();
             e.Handled = true;
             return;
         }
-        if (!wasPan) { base.OnTouchUp(e); return; }
+        if (_touches.Count == 0) _palm.Lift(); // candidate dropped
+        if (!wasPan) { e.Handled = true; return; }
         _touchId = null;
+        if (_touchSwipeFired) _touchVelocity = new Vector(0, 0);
         if (_touchVelocity.Length > 60 && LockMode != MoveLock.Locked)
         {
             _inertiaVelocity = _touchVelocity;
@@ -1248,15 +1378,19 @@ public sealed partial class PageCanvas : FrameworkElement
     {
         if (_palmActive) return true;
         if (PageSwapPending) return false; // never erase the wrong page
-        double maxSize = _touches.Count == 0 ? 0 : _touches.Values.Max(t => t.Size);
-        if (!PalmLogic.IsPalm(_touches.Count, maxSize, _stylusDown)) return false;
-        _palmActive = true;
-        _touchId = null; // panning stops, duster takes over
-        _inertiaTimer.Stop();
-        _palmErased.Clear();
+        if (_touches.Count == 0) return false;
+        double maxSize = _touches.Values.Max(t => t.Size);
         var (cx, cy, _) = PalmLogic.Centroid(
             _touches.Values.Select(t => (t.Pos.X, t.Pos.Y)).ToList());
+        var phase = _palm.Observe(Tool, _touches.Count, maxSize,
+                                  StylusWriting, cx, cy);
+        if (phase != PalmPhase.Erasing) return false;
+        _touchId = null; // panning stops, duster takes over
+        _touchVelocity = new Vector(0, 0);
+        _inertiaTimer.Stop();
+        _palmErased.Clear();
         _palmPos = new Point(cx, cy); // rub path starts at the hand
+        WritingStarted?.Invoke(this, EventArgs.Empty); // hide popovers/panel
         PalmEraseStep();
         return true;
     }
@@ -1301,8 +1435,9 @@ public sealed partial class PageCanvas : FrameworkElement
     /// action (same event the eraser tool uses).</summary>
     private void EndPalmErase()
     {
-        if (!_palmActive) return;
-        _palmActive = false;
+        bool wasErasing = _palmActive;
+        _palm.Lift(); // pen tool was never switched: live again now
+        if (!wasErasing) return;
         if (_palmErased.Count > 0)
             StrokesErased?.Invoke(new List<Stroke>(_palmErased));
         _palmErased.Clear();

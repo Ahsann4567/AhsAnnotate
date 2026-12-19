@@ -82,15 +82,34 @@ public partial class MainWindow
                 Background = new SolidColorBrush(Color.FromArgb((byte)(opacity * 255), 255, 255, 255)),
                 Margin = new Thickness(2, 4, 2, 5)
             };
+            // Icon-based pen types (teacher's request): nib/brush/pencil/
+            // marker icon + ink-width preview, name in the tooltip.
+            string iconKey = type switch
+            {
+                PenType.Brush => "IconBrush",
+                PenType.Pencil => "IconPencil",
+                PenType.Marker => "IconMarker",
+                _ => "IconFountain",
+            };
+            string tip = type switch
+            {
+                PenType.Brush => "Brush — soft, wide, pressure-sensitive",
+                PenType.Pencil => "Pencil — thin, light, pressure-sensitive",
+                PenType.Marker => "Marker — bold, translucent",
+                _ => "Fountain pen — classic pressure ink",
+            };
             var content = new StackPanel();
+            var icon = MakeIcon(iconKey, null, 26);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            content.Children.Add(icon);
             content.Children.Add(preview);
-            content.Children.Add(new TextBlock { Text = type.ToString(), FontSize = 12, FontWeight = FontWeights.SemiBold });
             var button = new Button
             {
                 Style = (Style)Application.Current.Resources["LabelButton"],
                 Content = content,
-                MinHeight = 48,
+                MinHeight = 56,
                 Margin = new Thickness(3),
+                ToolTip = tip,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
             var captured = type;
@@ -105,27 +124,27 @@ public partial class MainWindow
             PenTypePanel?.Children.Add(button);
         }
 
-        var shapeLabels = new (ShapeKind Kind, string Label)[]
+        // Shapes: icons only (teacher's request), name in the tooltip.
+        var shapeIcons = new (ShapeKind Kind, string Icon, string Name)[]
         {
-            (ShapeKind.Line, "╱  Line"),
-            (ShapeKind.Arrow, "➔  Arrow"),
-            (ShapeKind.Rectangle, "▭  Rectangle"),
-            (ShapeKind.Ellipse, "⬭  Ellipse"),
-            (ShapeKind.Circle, "○  Circle"),
-            (ShapeKind.Triangle, "△  Triangle"),
-            (ShapeKind.RightTriangle, "◣  Right triangle"),
-            (ShapeKind.Axes, "⌖  Axes (x, y)"),
+            (ShapeKind.Line, "IconShapeLine", "Line"),
+            (ShapeKind.Arrow, "IconShapeArrow", "Arrow"),
+            (ShapeKind.Rectangle, "IconShapeRect", "Rectangle"),
+            (ShapeKind.Ellipse, "IconShapeEllipse", "Ellipse"),
+            (ShapeKind.Circle, "IconShapeCircle", "Circle"),
+            (ShapeKind.Triangle, "IconShapeTriangle", "Triangle"),
+            (ShapeKind.RightTriangle, "IconShapeRightTriangle", "Right triangle"),
+            (ShapeKind.Axes, "IconShapeAxes", "Axes (x, y)"),
         };
-        foreach (var (kind, label) in shapeLabels)
+        foreach (var (kind, icon, name) in shapeIcons)
         {
             var button = new Button
             {
                 Style = (Style)Application.Current.Resources["LabelButton"],
-                Content = label,
-                MinHeight = 46,
+                Content = MakeIcon(icon, null, 26),
+                MinHeight = 52,
                 Margin = new Thickness(3),
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                ToolTip = "Drag on the page to draw; Shift constrains"
+                ToolTip = name + " — drag on the page to draw; Shift constrains"
             };
             var captured = kind;
             button.Click += (_, _) =>
@@ -305,7 +324,7 @@ public partial class MainWindow
             {
                 ToolKind.Pointer => Cursors.Hand,
                 ToolKind.Select => Cursors.Arrow,
-                _ => Cursors.Cross
+                _ => Cursors.Pen  // never Cross: no plus-sign marker while writing
             };
             if (tool != ToolKind.Select) Canvas.ClearSelection();
         }
@@ -599,7 +618,7 @@ public partial class MainWindow
             ("IconPen", "Pen", () => SelectTool(ToolKind.Pen)),
             ("IconHighlighter", "Highlighter", () => SelectTool(ToolKind.Highlighter)),
             ("IconEraser", "Eraser", () => SelectTool(ToolKind.Eraser)),
-            ("IconPointer", "Pointer zoom", () => SelectTool(ToolKind.Pointer)),
+            ("IconPointer", "Pointer (swipe slides)", () => SelectTool(ToolKind.Pointer)),
             ("IconSelect", "Select / move ink", () => SelectTool(ToolKind.Select)),
             ("IconShapes", "Shapes", () => { SelectTool(ToolKind.Shapes); if (ShapesPop != null) ShapesPop.Visibility = Visibility.Visible; }),
             ("IconUndo", "Undo", () => Undo_Click(this, new RoutedEventArgs())),

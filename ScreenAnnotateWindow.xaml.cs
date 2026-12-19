@@ -48,8 +48,16 @@ public partial class ScreenAnnotateWindow : Window
     private List<Stroke> _eraseSession = new();
     private bool _stylusDown;
     private readonly Dictionary<int, (Point Pos, double Size)> _touches = new();
-    private bool _palmActive;
+    private readonly PalmGestureMachine _palm = new();
+    private bool _palmActive => _palm.IsErasing;
     private Point _palmLast;
+    private ToolKind PalmTool => _tool switch
+    {
+        OvTool.Pen => ToolKind.Pen,
+        OvTool.Highlighter => ToolKind.Highlighter,
+        OvTool.Eraser => ToolKind.Eraser,
+        _ => ToolKind.Laser,
+    };
 
     private readonly DispatcherTimer _laserTimer;
     private readonly DispatcherTimer _statusTimer;
@@ -102,6 +110,7 @@ public partial class ScreenAnnotateWindow : Window
             _stylusDown = false;
             EndInput();
             Ink.ReleaseStylusCapture();
+            if (_touches.Count > 0) TryBeginPalm();
             e.Handled = true;
         };
 
@@ -418,14 +427,9 @@ public partial class ScreenAnnotateWindow : Window
         _touches[e.TouchDevice.Id] = (tp.Position, size);
         e.Handled = true; // no mouse promotion: we handle touch ourselves
 
-        if (_stylusDown) return;
-        if (PalmLogic.IsPalm(_touches.Count,
-                _touches.Values.Max(t => t.Size), stylusDown: false))
-        {
-            BeginPalm();
-            return;
-        }
-        if (_touches.Count == 1) BeginInput(tp.Position, 0.5);
+        if (TryBeginPalm()) return;
+        if (_palm.IsCandidate || _touches.Count > 1) return; // rub forming
+        if (_touches.Count == 1 && !_stylusDown) BeginInput(tp.Position, 0.5);
     }
 
     private void OnTouchMove(object? sender, TouchEventArgs e)
@@ -436,16 +440,10 @@ public partial class ScreenAnnotateWindow : Window
             _touches[e.TouchDevice.Id] = (tp.Position, size);
         e.Handled = true;
 
-        if (_stylusDown) return;
-        if (!_palmActive && PalmLogic.IsPalm(_touches.Count,
-                _touches.Count > 0 ? _touches.Values.Max(t => t.Size) : 0,
-                stylusDown: false))
-        {
-            BeginPalm();
-            return;
-        }
-        if (_palmActive) MovePalm();
-        else if (_touches.Count == 1) MoveInput(tp.Position, 0.5);
+        if (_palmActive) { MovePalm(); return; }
+        if (TryBeginPalm()) return;
+        if (_palm.IsCandidate || _touches.Count > 1) return;
+        if (_touches.Count == 1 && !_stylusDown) MoveInput(tp.Position, 0.5);
     }
 
     private void OnTouchUp(object? sender, TouchEventArgs e)
@@ -454,11 +452,26 @@ public partial class ScreenAnnotateWindow : Window
         e.Handled = true;
         if (_palmActive)
         {
-            if (_touches.Count == 0) EndPalm();
+            if (_touches.Count == 0) EndPalm(); // pen live again, tool unchanged
             else MovePalm();
             return;
         }
-        if (_touches.Count == 0) EndInput();
+        if (_touches.Count == 0) { _palm.Lift(); EndInput(); }
+    }
+
+    /// <summary>Pen selected + 2-finger/hand rub = eraser; lift = pen.</summary>
+    private bool TryBeginPalm()
+    {
+        if (_palmActive) return true;
+        if (_touches.Count == 0) return false;
+        var pts = _touches.Values.Select(t => (t.Pos.X, t.Pos.Y)).ToList();
+        var (cx, cy, _) = PalmLogic.Centroid(pts);
+        bool stylusWriting = _stylusDown && (_drawing || _erasing);
+        var phase = _palm.Observe(PalmTool, _touches.Count,
+            _touches.Values.Max(t => t.Size), stylusWriting, cx, cy);
+        if (phase != PalmPhase.Erasing) return false;
+        BeginPalm();
+        return true;
     }
 
     private void BeginPalm()
@@ -467,7 +480,6 @@ public partial class ScreenAnnotateWindow : Window
         // drop the in-progress stroke, keep already-erased ink undoable.
         if (Ink.Current != null) { Ink.Current = null; _drawing = false; }
         if (_erasing) { PushUndo(new List<Stroke>(), _eraseSession); _eraseSession = new(); _erasing = false; }
-        _palmActive = true;
         _eraseSession = new List<Stroke>();
         MovePalm(first: true);
     }
@@ -506,7 +518,7 @@ public partial class ScreenAnnotateWindow : Window
 
     private void EndPalm()
     {
-        _palmActive = false;
+        _palm.Lift(); // selected tool never changed: pen again at once
         Ink.DusterCentre = null;
         PushUndo(new List<Stroke>(), _eraseSession);
         _eraseSession = new List<Stroke>();

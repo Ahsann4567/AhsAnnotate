@@ -139,15 +139,13 @@ public static class ExportService
             }
             else
             {
-                // Segment by segment so stylus pressure can vary the width.
-                for (int i = 1; i < inkPoints.Count; i++)
-                {
-                    var p0 = inkPoints[i - 1];
-                    var p1 = inkPoints[i];
-                    double width = stroke.Width * (0.6 + 0.8 * Math.Clamp((p0.P + p1.P) / 2, 0, 1));
-                    var pen = MakePen(color, width);
-                    gfx.DrawLine(pen, p0.X, p0.Y, p1.X, p1.Y);
-                }
+                // One filled vector ribbon: smooth variable-width ink in
+                // the exported PDF, no segment scalloping.
+                var outline = InkGeometry.RibbonOutline(inkPoints, stroke.Width);
+                if (outline.Count >= 3)
+                    gfx.DrawPolygon(new XSolidBrush(color),
+                        outline.Select(o => new XPoint(o.X, o.Y)).ToArray(),
+                        XFillMode.Winding);
             }
         }
     }
@@ -244,11 +242,29 @@ public static class ExportService
 
         if (!stroke.PressureSensitive)
         {
+            // True vector curve: quadratic Bézier through segment
+            // midpoints, round caps/joins — smooth at any zoom.
             var geometry = new StreamGeometry();
             using (var ctx = geometry.Open())
             {
                 ctx.BeginFigure(Map(inkPoints[0]), false, false);
-                ctx.PolyLineTo(inkPoints.Skip(1).Select(Map).ToList(), true, false);
+                if (inkPoints.Count == 2)
+                {
+                    ctx.LineTo(Map(inkPoints[1]), true, false);
+                }
+                else
+                {
+                    var curves = new List<Point>();
+                    for (int i = 1; i < inkPoints.Count - 1; i++)
+                    {
+                        curves.Add(Map(inkPoints[i]));
+                        curves.Add(new Point(
+                            (inkPoints[i].X + inkPoints[i + 1].X) / 2 * scale,
+                            (inkPoints[i].Y + inkPoints[i + 1].Y) / 2 * scale));
+                    }
+                    curves.Add(Map(inkPoints[^1]));
+                    ctx.PolyQuadraticBezierTo(curves, true, false);
+                }
             }
             geometry.Freeze();
             var pen = new Pen(brush, Math.Max(0.25, stroke.Width * scale))
@@ -262,18 +278,20 @@ public static class ExportService
         }
         else
         {
-            for (int i = 1; i < inkPoints.Count; i++)
+            // Pressure ink as ONE filled vector ribbon (variable width,
+            // round caps). Segment-by-segment drawing scalloped the
+            // edges wherever width changed — the jagged look.
+            var outline = InkGeometry.RibbonOutline(inkPoints, stroke.Width);
+            if (outline.Count < 3) return;
+            var geometry = new StreamGeometry();
+            using (var ctx = geometry.Open())
             {
-                var p0 = inkPoints[i - 1];
-                var p1 = inkPoints[i];
-                double width = stroke.Width * scale * (0.6 + 0.8 * Math.Clamp((p0.P + p1.P) / 2, 0, 1));
-                var pen = new Pen(brush, Math.Max(0.25, width))
-                {
-                    StartLineCap = PenLineCap.Round,
-                    EndLineCap = PenLineCap.Round
-                };
-                dc.DrawLine(pen, Map(p0), Map(p1));
+                ctx.BeginFigure(new Point(outline[0].X * scale, outline[0].Y * scale), true, true);
+                ctx.PolyLineTo(outline.Skip(1)
+                    .Select(o => new Point(o.X * scale, o.Y * scale)).ToList(), true, false);
             }
+            geometry.Freeze();
+            dc.DrawGeometry(brush, null, geometry);
         }
     }
 

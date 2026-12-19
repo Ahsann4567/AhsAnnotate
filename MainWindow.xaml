@@ -77,7 +77,7 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock x:Name="AppTitleText" Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.3.2" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.3.3" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -110,7 +110,7 @@
                         Margin="8,0,0,0" IsEnabled="False"
                         ToolTip="Delete this page — original or added (Ctrl+Delete). Ctrl+Z brings it back."
                         Click="DeletePage_Click">
-                    <TextBlock x:Name="DeletePageText" Text="Delete page"/>
+                    <Path Data="{StaticResource IconTrash}" Width="17" Height="17" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
                 </Button>
                 <Border Grid.Column="5" Background="{StaticResource PanelAltBrush}"
                         BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
@@ -159,17 +159,17 @@
                 </Button>
                 <Button x:Name="CheckUpdatesBtn" Grid.Column="11" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0" ToolTip="Check for updates" Click="CheckUpdates_Click">
-                    <TextBlock Text="Update"/>
+                    <Path Data="{StaticResource IconRefresh}" Width="17" Height="17" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
                 </Button>
                 <Button x:Name="ShortcutBtn" Grid.Column="12" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0"
                         ToolTip="Create/repair Desktop shortcut + PDF Open with"
                         Click="Shortcut_Click">
-                    <TextBlock Text="Shortcut"/>
+                    <Path Data="{StaticResource IconShortcut}" Width="17" Height="17" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
                 </Button>
                 <Button x:Name="AboutBtn" Grid.Column="13" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0" ToolTip="About AhsAnnotate" Click="About_Click">
-                    <TextBlock Text="About"/>
+                    <Path Data="{StaticResource IconInfo}" Width="17" Height="17" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
                 </Button>
                 <Button x:Name="ClockBtn" Grid.Column="14" Style="{StaticResource LabelButton}"
                         Margin="8,0,0,0"
@@ -266,14 +266,14 @@
                  tap a slide to select it, tap the red trash icon on it
                  to delete (no right-click needed on smartboards). -->
             <Border x:Name="ThumbsPanel" Visibility="Collapsed" HorizontalAlignment="Left"
-                    VerticalAlignment="Stretch" Width="232" Margin="12,12,0,76"
+                    VerticalAlignment="Stretch" Width="232" Margin="12,12,0,62"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
-                    BorderThickness="1" CornerRadius="14" Padding="12">
+                    BorderThickness="1" CornerRadius="14" Padding="10">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                         <Grid>
                             <TextBlock Text="Slides" Foreground="{StaticResource TextBrush}"
-                                       FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+                                       FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
                             <TextBlock x:Name="ThumbSelectedText" Text="" HorizontalAlignment="Right"
                                        Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
                                        FontWeight="Bold" VerticalAlignment="Center"/>
@@ -284,12 +284,12 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <Button x:Name="ThumbSelectBtn" Style="{StaticResource LabelButton}"
-                                    Content="☑ Select" MinHeight="48" FontSize="14" Margin="0,0,4,0"
+                                    Content="☑ Select" MinHeight="40" FontSize="13" Margin="0,0,4,0"
                                     ToolTip="Select many slides, then delete them together"
                                     Click="ThumbSelect_Click"/>
                             <Button x:Name="ThumbColourBtn" Grid.Column="1"
-                                    Style="{StaticResource LabelButton}" MinHeight="48"
-                                    FontSize="14" Margin="4,0,0,0"
+                                    Style="{StaticResource LabelButton}" MinHeight="40"
+                                    FontSize="13" Margin="4,0,0,0"
                                     ToolTip="Page colour: recolours an added blank page and sets the colour for new pages"
                                     Click="ThumbColour_Click">
                                 <StackPanel Orientation="Horizontal">
@@ -307,12 +307,12 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <Button x:Name="ThumbAddBtn" Style="{StaticResource LabelButton}"
-                                    Content="＋ Add" MinHeight="48" FontSize="14" Margin="0,0,4,0"
+                                    Content="＋ Add" MinHeight="40" FontSize="13" Margin="0,0,4,0"
                                     ToolTip="Add blank page after the selected slide"
                                     Click="ThumbAdd_Click"/>
                             <Button x:Name="ThumbDeleteBtn" Grid.Column="1"
-                                    Style="{StaticResource LabelButton}" MinHeight="48"
-                                    FontSize="14" Margin="4,0,0,0"
+                                    Style="{StaticResource LabelButton}" MinHeight="40"
+                                    FontSize="13" Margin="4,0,0,0"
                                     ToolTip="Delete selected slide(s) (Ctrl+Z brings them back)"
                                     Click="ThumbDelete_Click">
                                 <StackPanel Orientation="Horizontal">
@@ -348,13 +348,13 @@
                          SelectionChanged="ThumbsList_SelectionChanged">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
-                            <Setter Property="Padding" Value="8"/>
-                            <Setter Property="Margin" Value="0,0,0,12"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="0,0,0,10"/>
                             <Setter Property="HorizontalContentAlignment" Value="Center"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="10"
+                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="8"
                                                 BorderBrush="Transparent" BorderThickness="3"
                                                 Padding="{TemplateBinding Padding}">
                                             <ContentPresenter HorizontalAlignment="Center"/>
@@ -377,62 +377,66 @@
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel>
-                                <Grid Width="150" Height="188">
-                                    <Border Background="{Binding ThumbBackground}" CornerRadius="6">
-                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-                                    </Border>
-                                    <!-- Multi-select checkmark (touch) -->
-                                    <Border Width="40" Height="40" CornerRadius="20"
-                                            HorizontalAlignment="Left" VerticalAlignment="Top"
-                                            Margin="6,6,0,0" Background="{StaticResource AccentBrush}"
-                                            BorderBrush="White" BorderThickness="2"
-                                            Visibility="{Binding CheckVisibility}">
-                                        <TextBlock Text="✓" Foreground="White" FontSize="22"
-                                                   FontWeight="Bold" HorizontalAlignment="Center"
+                            <!-- Slide fills the whole card (aspect-matched
+                                 height): no white gaps, only the slide.
+                                 Small colour/delete icons sit in the
+                                 corner of the selected slide only. -->
+                            <Grid Width="184" Height="{Binding ThumbHeight}">
+                                <Border Background="{Binding ThumbBackground}" CornerRadius="6"
+                                        ClipToBounds="True">
+                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                </Border>
+                                <!-- Multi-select checkmark (touch) -->
+                                <Border Width="30" Height="30" CornerRadius="15"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Margin="5,5,0,0" Background="{StaticResource AccentBrush}"
+                                        BorderBrush="White" BorderThickness="2"
+                                        Visibility="{Binding CheckVisibility}">
+                                    <TextBlock Text="✓" Foreground="White" FontSize="16"
+                                               FontWeight="Bold" HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Width="30" Height="30" CornerRadius="15"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Margin="5,5,0,0" Background="#66000000"
+                                        BorderBrush="White" BorderThickness="2"
+                                        Visibility="{Binding CheckCircleVisibility}"/>
+                                <!-- Page number badge -->
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                        Margin="5,0,0,5" Background="#99000000" CornerRadius="8"
+                                        Padding="7,2">
+                                    <TextBlock Text="{Binding Label}" Foreground="White"
+                                               FontSize="11.5" FontWeight="Bold"/>
+                                </Border>
+                                <!-- Small corner icons, selected slide only.
+                                     No Click= in the template: wired via
+                                     attached handler (connectionId rule). -->
+                                <StackPanel Orientation="Horizontal"
+                                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                                            Margin="0,5,5,0"
+                                            Visibility="{Binding IsSelected,
+                                                RelativeSource={RelativeSource AncestorType=ListBoxItem},
+                                                Converter={StaticResource BoolToVisibility}}">
+                                    <Button Tag="{Binding ColourTag}"
+                                            Style="{StaticResource ThumbRoundButton}"
+                                            Background="{Binding SwatchBrush}"
+                                            Margin="0,0,6,0"
+                                            ToolTip="Page colour (blank page recolours; new pages use this colour)">
+                                        <TextBlock Text="🎨" FontSize="13"
+                                                   HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"/>
-                                    </Border>
-                                    <Border Width="40" Height="40" CornerRadius="20"
-                                            HorizontalAlignment="Left" VerticalAlignment="Top"
-                                            Margin="6,6,0,0" Background="#66000000"
-                                            BorderBrush="White" BorderThickness="2"
-                                            Visibility="{Binding CheckCircleVisibility}"/>
-                                    <!-- Trash appears only on the selected
-                                         slide. No Click= in the template:
-                                         wired via attached handler in
-                                         InitLibrary (connectionId rule). -->
-                                    <StackPanel Orientation="Horizontal"
-                                                HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                Margin="0,6,6,0"
-                                                Visibility="{Binding IsSelected,
-                                                    RelativeSource={RelativeSource AncestorType=ListBoxItem},
-                                                    Converter={StaticResource BoolToVisibility}}">
-                                        <!-- Colour swatch beside trash: tap to
-                                             recolour blank page / set new-page colour -->
-                                        <Button Tag="{Binding ColourTag}"
-                                                Style="{StaticResource ThumbRoundButton}"
-                                                Background="{Binding SwatchBrush}"
-                                                Margin="0,0,8,0"
-                                                ToolTip="Page colour (blank page recolours; new pages use this colour)">
-                                            <TextBlock Text="🎨" FontSize="19"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
-                                        </Button>
-                                        <Button Tag="{Binding TrashTag}"
-                                                Style="{StaticResource ThumbTrashButton}"
-                                                ToolTip="Delete this slide (Ctrl+Z brings it back)">
-                                            <Path Data="{StaticResource IconTrash}" Width="20" Height="20"
-                                                  Stretch="Uniform" Stroke="White"
-                                                  StrokeThickness="2.1" StrokeLineJoin="Round"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  Fill="Transparent"/>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                                <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextBrush}"
-                                           FontSize="15" FontWeight="Bold" HorizontalAlignment="Center"
-                                           Margin="0,7,0,0"/>
-                            </StackPanel>
+                                    </Button>
+                                    <Button Tag="{Binding TrashTag}"
+                                            Style="{StaticResource ThumbTrashButton}"
+                                            ToolTip="Delete this slide (Ctrl+Z brings it back)">
+                                        <Path Data="{StaticResource IconTrash}" Width="15" Height="15"
+                                              Stretch="Uniform" Stroke="White"
+                                              StrokeThickness="2.1" StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Fill="Transparent"/>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -479,7 +483,7 @@
 
             <!-- Document library (500+ files, path-only sessions) -->
             <Border x:Name="LibraryPanel" Visibility="Collapsed" HorizontalAlignment="Right"
-                    VerticalAlignment="Stretch" Width="320" Margin="0,12,12,76"
+                    VerticalAlignment="Stretch" Width="320" Margin="0,12,12,62"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush2}"
                     BorderThickness="1" CornerRadius="14" Padding="14">
                 <DockPanel>
@@ -629,38 +633,76 @@
                 <StackPanel>
                     <TextBlock Text="SHAPES" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <UniformGrid x:Name="ShapePanel" Columns="2"/>
+                    <UniformGrid x:Name="ShapePanel" Columns="4"/>
                     <TextBlock Text="Drag on the page to draw. Shift = square / circle / 45°."
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
                                TextWrapping="Wrap"/>
                     <Border Style="{StaticResource Divider}" Width="Auto" Height="1" Margin="0,11,0,11"/>
                     <TextBlock Text="GEOMETRY BOX" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <UniformGrid Columns="3">
-                        <Button x:Name="CompassBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Compass"
+                    <!-- Geometry box: icons only, name in tooltip -->
+                    <UniformGrid Columns="4">
+                        <Button x:Name="CompassBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="Compass_Click"
-                                ToolTip="Compass: press centre, drag around, release — circle drawn and stays selected to move/copy"/>
-                        <Button x:Name="DividerBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Divider"
+                                ToolTip="Compass: press centre, drag around, release — circle drawn and stays selected to move/copy">
+                            <Path Data="{StaticResource IconCompass}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="DividerBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="Divider_Click"
-                                ToolTip="Divider: click two points to measure distance in cm"/>
-                        <Button x:Name="DividerLockBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Lock dist."
+                                ToolTip="Divider: click two points to measure distance in cm">
+                            <Path Data="{StaticResource IconDivider}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="DividerLockBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="DividerLock_Click"
-                                ToolTip="Lock divider distance; then click to stamp equal-length marks"/>
-                        <Button x:Name="SetSquare45Btn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Set sq. 45°"
+                                ToolTip="Lock divider distance; then click to stamp equal-length marks">
+                            <Path Data="{StaticResource IconLock}" Width="24" Height="24" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="SetSquare45Btn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="SetSquare45_Click"
-                                ToolTip="45° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges"/>
-                        <Button x:Name="SetSquare60Btn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Set sq. 60°"
+                                ToolTip="45° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges">
+                            <Path Data="{StaticResource IconSetSquare45}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="SetSquare60Btn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="SetSquare60_Click"
-                                ToolTip="60°/30° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges"/>
-                        <Button x:Name="DrafterBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Drafter"
+                                ToolTip="60°/30° set square: drag to move, ⟳/wheel to rotate, pen snaps to edges">
+                            <Path Data="{StaticResource IconSetSquare60}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="DrafterBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" Click="Drafter_Click"
-                                ToolTip="Parallel drafter: drag moves both rulers together, pen snaps to edges"/>
-                        <Button x:Name="RulerBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="📏 Roller"
+                                ToolTip="Parallel drafter: drag moves both rulers together, pen snaps to edges">
+                            <Path Data="{StaticResource IconDrafter}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="RulerBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" ToolTip="Roller scale: drag to move, ⟳ or wheel to rotate, pen snaps to its edge"
-                                Click="Ruler_Click"/>
-                        <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Protractor"
+                                Click="Ruler_Click">
+                            <Path Data="{StaticResource IconRoller}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" MinHeight="52"
                                 Margin="3" ToolTip="Protractor overlay (drag centre hub)"
-                                Click="Protractor_Click"/>
+                                Click="Protractor_Click">
+                            <Path Data="{StaticResource IconProtractor}" Width="26" Height="26" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
                     </UniformGrid>
                     <TextBlock Text="Compass is one-shot: release finishes and returns to pen. Other instruments: Esc dismisses."
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
@@ -715,16 +757,18 @@
                 <StackPanel>
                     <TextBlock x:Name="PenPopTitle" Text="PEN" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
-                    <UniformGrid x:Name="PenTypePanel" Columns="2"/>
+                    <UniformGrid x:Name="PenTypePanel" Columns="4"/>
                     <!-- Laser lives inside the highlighter options
                          (teacher's request); shown only in highlighter
                          mode, keyboard L still works everywhere. -->
-                    <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="48"
-                            Content="Laser pointer" Margin="0,2,0,2" Visibility="Collapsed"
+                    <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="52"
+                            Margin="0,2,0,2" Visibility="Collapsed"
                             ToolTip="Laser pointer (L) — fading trail, never saved"
-                            Click="Laser_Click"/>
+                            Click="Laser_Click">
+                        <Path Data="{StaticResource IconLaser}" Width="26" Height="26" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                    </Button>
                     <Grid Margin="0,12,0,2">
-                        <TextBlock Text="Thickness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                        <Path Data="{StaticResource IconThickness}" Width="20" Height="14" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Thickness"/>
                         <TextBlock x:Name="ThickValue" Foreground="{StaticResource TextBrush}" FontSize="12"
                                    HorizontalAlignment="Right"/>
                     </Grid>
@@ -738,7 +782,7 @@
                                          HorizontalAlignment="Center"
                                          ToolTip="Drag to pick any colour"/>
                     <Grid Margin="0,8,0,2">
-                        <TextBlock Text="Brightness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                        <Path Data="{StaticResource IconSun}" Width="17" Height="17" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Brightness"/>
                     </Grid>
                     <Slider x:Name="BrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
                             ToolTip="Colour brightness"/>
@@ -771,10 +815,16 @@
                 <StackPanel>
                     <TextBlock Text="ERASER" Foreground="{StaticResource MutedBrush}" FontSize="11"
                                FontWeight="Bold" Margin="0,0,0,9"/>
-                    <Button Style="{StaticResource LabelButton}" Content="Stroke eraser"
-                            HorizontalAlignment="Stretch" Margin="0,0,0,7" Click="StrokeEraser_Click"/>
-                    <Button Style="{StaticResource LabelButton}" Content="Clear all ink on this page"
-                            HorizontalAlignment="Stretch" Click="ClearPage_Click"/>
+                    <UniformGrid Columns="2">
+                        <Button Style="{StaticResource LabelButton}" MinHeight="56" Margin="0,0,4,0"
+                                ToolTip="Stroke eraser — tap ink to remove whole strokes" Click="StrokeEraser_Click">
+                            <Path Data="{StaticResource IconEraser}" Width="28" Height="28" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                        <Button Style="{StaticResource LabelButton}" MinHeight="56" Margin="4,0,0,0"
+                                ToolTip="Clear all ink on this page" Click="ClearPage_Click">
+                            <Path Data="{StaticResource IconClearInk}" Width="28" Height="28" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                        </Button>
+                    </UniformGrid>
                 </StackPanel>
             </Border>
 
@@ -795,7 +845,7 @@
                     <TextBlock Text="Your page. Your zoom. Your ink."
                                Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
                                HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.2"
+                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.3"
                                Foreground="{StaticResource MutedBrush}" FontSize="12"
                                HorizontalAlignment="Center" Margin="0,6,0,0"/>
                     <Ellipse Width="104" Height="104" HorizontalAlignment="Center" Margin="0,16,0,0"
@@ -846,7 +896,7 @@
                                          HorizontalAlignment="Center" Margin="0,10,0,0"
                                          ToolTip="Drag to pick any page colour"/>
                     <Grid Margin="0,8,0,2">
-                        <TextBlock Text="Brightness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                        <Path Data="{StaticResource IconSun}" Width="17" Height="17" Stretch="Uniform" Stroke="{StaticResource MutedBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" ToolTip="Brightness"/>
                     </Grid>
                     <Slider x:Name="PageBrightnessSlider" Minimum="0.02" Maximum="1" Value="1"
                             ToolTip="Page colour brightness"/>
@@ -857,7 +907,7 @@
 
             <!-- Selection bar: Duplicate / Delete for selected ink (touch) -->
             <Border x:Name="SelectionBar" Visibility="Collapsed" HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom" Margin="0,0,0,82"
+                    VerticalAlignment="Bottom" Margin="0,0,0,68"
                     Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource AccentBrush}"
                     BorderThickness="1.5" CornerRadius="15" Padding="10,7">
                 <Border.Effect>
@@ -887,9 +937,9 @@
 
             <!-- Bottom-center floating toolbar -->
             <Border x:Name="Toolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                    Margin="0,0,0,14" Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
-                    CornerRadius="17" Padding="9,7">
+                    Margin="0" Background="{StaticResource PanelBrush}"
+                    BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1,1,1,0"
+                    CornerRadius="17,17,0,0" Padding="9,7,9,5">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.55" Color="Black"/>
                 </Border.Effect>
@@ -908,7 +958,7 @@
                     </Border>
 
                     <Button x:Name="PointerBtn" Style="{StaticResource ToolButton}" Tag="Pointer"
-                            ToolTip="Pointer (V): click = zoom in, Alt/right-click = zoom out, drag = pan"
+                            ToolTip="Pointer (V): swipe right/left = next/previous slide, drag up/down = scroll"
                             Click="Tool_Click">
                         <Path Data="{StaticResource IconPointer}" Width="18" Height="18" Stretch="Uniform"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -980,6 +1030,19 @@
 
                     <Border Style="{StaticResource Divider}"/>
 
+                    <Button x:Name="ToolbarFitBtn" Style="{StaticResource ToolButton}" Width="48"
+                            Visibility="Collapsed"
+                            ToolTip="Fit: tap for Fit Width, tap again for Fit Page"
+                            Click="ToolbarFit_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconFit}" Width="16" Height="16" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" Fill="Transparent" VerticalAlignment="Center"/>
+                            <TextBlock Text="Fit" FontSize="11.5" FontWeight="Bold"
+                                       Margin="4,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Button Style="{StaticResource ToolButton}" Content="−" FontSize="17"
                             ToolTip="Zoom out" Click="ZoomOut_Click"/>
                     <TextBlock x:Name="ZoomLabel" Text="100%" Foreground="{StaticResource AccentSoftBrush}"
