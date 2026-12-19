@@ -53,6 +53,7 @@ public partial class MainWindow
             ToolbarPill.MouseLeftButtonUp += Pill_MouseLeftButtonUp;
         }
         AnchorToolbar();
+        InitResponsive();
         if (Stage != null) Stage.SizeChanged += (_, _) => ClampChromeToStage();
         if (Canvas != null)
         {
@@ -152,6 +153,7 @@ public partial class MainWindow
     private void ClampChromeToStage()
     {
         AnchorToolbar();
+        ApplyResponsive();
         if (Stage == null || Stage.ActualWidth <= 0) return;
         if (_toolbarCollapsed && ToolbarPill != null &&
             ToolbarPill.Visibility == Visibility.Visible)

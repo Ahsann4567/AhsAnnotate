@@ -68,6 +68,68 @@ public static class ChromeLogic
         return (cx0, cy0, cx1 - cx0, cy1 - cy0);
     }
 
+    // ----- Responsive chrome (smartboard scaling) -----
+    // Smartboards often run Windows display scaling 150-200%, so a
+    // 4K/1080p board may give the app only ~1280 DIP of width while
+    // the fixed-size chrome was designed for a wide monitor. These
+    // pure helpers decide how chrome shrinks to fit; the page view
+    // itself is never touched.
+
+    /// <summary>
+    /// THE responsive formula: one uniform UI scale for every piece
+    /// of chrome (top bar, bottom toolbar, panels, popovers, clock,
+    /// bubble) so the whole UI fits beautifully on ANY monitor.
+    ///
+    /// Baseline design size is 1920x1080 DIP (scale 1). The scale
+    /// follows the smaller of width/height ratios, clamped to
+    /// [0.62, 1.15]: never so small that touch targets die, never
+    /// oversized on a 4K board at 100% scaling. A final fit cap
+    /// guarantees the widest bars (top bar / toolbar natural widths)
+    /// always fit the window width with everything visible — if a
+    /// tiny window forces below the floor, fit wins over the floor
+    /// (nothing cut off, ever).
+    ///
+    /// Examples (DIP): 3840x2160 (4K@100%) -> 1.15; 2560x1440 ->
+    /// 1.15; 1920x1080 -> 1; 1920x1080 board @150% (=1280x720 DIP)
+    /// and 4K board @300% (also 1280x720) -> 0.667; 1366x768 laptop
+    /// -> 0.711; 1280x800 -> 0.667.
+    /// </summary>
+    public static double UiScale(double windowWidth, double windowHeight,
+                                 double topBarNaturalWidth,
+                                 double toolbarNaturalWidth)
+    {
+        if (windowWidth <= 0 || windowHeight <= 0) return 1;
+        double baseline = Math.Min(windowWidth / 1920.0,
+                                   windowHeight / 1080.0);
+        double scale = Math.Clamp(baseline, 0.62, 1.15);
+        double fit = double.PositiveInfinity;
+        if (topBarNaturalWidth > 0)
+            fit = Math.Min(fit, (windowWidth - 16) / topBarNaturalWidth);
+        if (toolbarNaturalWidth > 0)
+            fit = Math.Min(fit, windowWidth * 0.92 / toolbarNaturalWidth);
+        return Math.Min(scale, fit);
+    }
+
+    /// <summary>Clamp a popover/panel width to the stage with margins,
+    /// never below a usable minimum unless the stage itself is tiny.</summary>
+    public static double ClampPanelWidth(double designWidth, double stageWidth,
+                                         double margin = 24, double minWidth = 220)
+    {
+        if (stageWidth <= 0) return designWidth;
+        double avail = Math.Max(160, stageWidth - margin);
+        return Math.Clamp(Math.Min(designWidth, avail), Math.Min(minWidth, avail), avail);
+    }
+
+    /// <summary>Left margin for a popover so it never runs off the
+    /// right edge of the stage.</summary>
+    public static double ClampPopoverLeft(double desiredLeft, double popWidth,
+                                          double stageWidth, double margin = 12)
+    {
+        if (stageWidth <= 0) return desiredLeft;
+        double maxLeft = Math.Max(margin, stageWidth - popWidth - margin);
+        return Math.Clamp(desiredLeft, margin, maxLeft);
+    }
+
     /// <summary>Clock text from Windows system time, 12-hour with
     /// seconds, e.g. "5:18:42 PM" (teacher confirmed: keep format).</summary>
     public static string FormatClock(DateTime now) =>

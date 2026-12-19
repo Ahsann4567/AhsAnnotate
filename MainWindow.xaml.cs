@@ -163,6 +163,13 @@ public partial class MainWindow : Window
         ClockBtn ??= FindName("ClockBtn") as Button;
         ClockBtnText ??= FindName("ClockBtnText") as TextBlock;
         ScreenAnnotateBtn ??= FindName("ScreenAnnotateBtn") as Button;
+        TopBarContent ??= FindName("TopBarContent") as Grid;
+        ToolbarContent ??= FindName("ToolbarContent") as StackPanel;
+        AppTitleText ??= FindName("AppTitleText") as TextBlock;
+        FileChipBorder ??= FindName("FileChipBorder") as Border;
+        DeletePageText ??= FindName("DeletePageText") as TextBlock;
+        OpenBtn ??= FindName("OpenBtn") as Button;
+        OpenBtnText ??= FindName("OpenBtnText") as TextBlock;
     }
 
     public MainWindow(string? initialFile)
