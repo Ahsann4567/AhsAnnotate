@@ -125,6 +125,49 @@ public static class ColorMath
     public static string ResolvePageFill(string? stickyColor, string? sourceColor) =>
         ParseHex(stickyColor) ?? ParseHex(sourceColor) ?? "#FFFFFFFF";
 
+    /// <summary>Perceived luminance 0..1 of an RGB colour (Rec. 709).</summary>
+    public static double Luminance(byte r, byte g, byte b) =>
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+
+    /// <summary>
+    /// Adaptive clock text colour for a sampled background: plain thin
+    /// digits, no outline — white on dark backgrounds, near-black on
+    /// light ones. Mid-tones also request a subtle 1px shadow so the
+    /// digits stay readable without heavy strokes.
+    /// </summary>
+    public static (string Hex, bool Shadow) ClockTextFor(byte r, byte g, byte b)
+    {
+        double lum = Luminance(r, g, b);
+        bool shadow = lum is >= 0.32 and <= 0.68;
+        return lum < 0.52 ? ("#FFFFFFFF", shadow) : ("#FF111827", shadow);
+    }
+
+    /// <summary>Average colour of a BGRA pixel region (clamped to the
+    /// bitmap). Null when the region does not intersect the bitmap.</summary>
+    public static (byte R, byte G, byte B)? AverageRegion(
+        byte[]? bgra, int width, int height, int stride,
+        int x, int y, int w, int h)
+    {
+        if (bgra == null || width <= 0 || height <= 0 || stride < width * 4)
+            return null;
+        int x0 = Math.Clamp(x, 0, width), x1 = Math.Clamp(x + w, 0, width);
+        int y0 = Math.Clamp(y, 0, height), y1 = Math.Clamp(y + h, 0, height);
+        if (x1 <= x0 || y1 <= y0) return null;
+        int stepX = Math.Max(1, (x1 - x0) / 24);
+        int stepY = Math.Max(1, (y1 - y0) / 12);
+        long count = 0, sumR = 0, sumG = 0, sumB = 0;
+        for (int yy = y0; yy < y1; yy += stepY)
+            for (int xx = x0; xx < x1; xx += stepX)
+            {
+                int i = yy * stride + xx * 4;
+                if (i < 0 || i + 2 >= bgra.Length) continue;
+                sumB += bgra[i]; sumG += bgra[i + 1]; sumR += bgra[i + 2];
+                count++;
+            }
+        if (count == 0) return null;
+        return ((byte)(sumR / count), (byte)(sumG / count), (byte)(sumB / count));
+    }
+
     /// <summary>Recent-colours rule: newest first, de-duplicated
     /// (case-insensitive), capped. Returns a new list.</summary>
     public static List<string> PushRecent(IEnumerable<string>? recent, string color, int cap = 12)

@@ -20,7 +20,8 @@ namespace AhsAnnotate;
 /// Page colour: the swatch beside the trash icon (and the panel header
 /// Colour button) opens palette + wheel. Picking a colour recolours an
 /// added blank page immediately and becomes the sticky default for all
-/// subsequent Add Page until changed again (persisted across sessions).
+/// subsequent Add Page until changed again (this session only; a
+/// fresh app start defaults to the slide colour again).
 /// On an original PDF page it only sets that sticky default — original
 /// content is never recoloured.
 /// </summary>
@@ -295,9 +296,9 @@ public partial class MainWindow
     {
         string? parsed = ColorMath.ParseHex(hex);
         if (parsed == null || _doc == null) return;
-        // Sticky default for every subsequent Add Page, across sessions.
+        // Sticky default for every subsequent Add Page this session
+        // (not persisted: next app start returns to slide colour).
         _stickyPageColor = parsed;
-        PageColorStore.Save(parsed);
 
         if (_pageColourTarget >= 0 && _pageColourTarget < _pages.Count)
         {

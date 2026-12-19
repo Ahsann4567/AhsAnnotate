@@ -53,6 +53,10 @@ public sealed partial class PageCanvas : FrameworkElement
     public int ZoomPercent => (int)Math.Round(ViewScale / ActualSizeScale * 100);
 
     public event EventHandler? ViewChanged;
+    /// <summary>Raised when the displayed page bitmap is swapped
+    /// (page change / sharper re-render) so overlays sampling the page
+    /// (adaptive clock) can refresh immediately.</summary>
+    public event EventHandler? PageImageChanged;
     public event Action<Stroke>? StrokeCompleted;
     public event Action<List<Stroke>>? StrokesErased;
     public event Action<Point>? RadialMenuRequested;
@@ -209,6 +213,7 @@ public sealed partial class PageCanvas : FrameworkElement
         _liveStroke = null;
         _selected.Clear(); SelectionChanged?.Invoke(); // always sync selection UI
         PageSwapPending = false;
+        PageImageChanged?.Invoke(this, EventArgs.Empty);
         // Keep the user's position, clamped only if the new page would
         // otherwise reveal blank space beyond its edges.
         ViewOffset = ClampedOffset(ViewOffset);
@@ -221,6 +226,7 @@ public sealed partial class PageCanvas : FrameworkElement
     {
         PageImage = image;
         PageSwapPending = false;
+        PageImageChanged?.Invoke(this, EventArgs.Empty);
         InvalidateVisual();
     }
 

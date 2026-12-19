@@ -1,0 +1,115 @@
+<Window x:Class="AhsAnnotate.ScreenAnnotateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:AhsAnnotate.Controls"
+        Title="AhsAnnotate — screen annotation"
+        WindowStyle="None" ResizeMode="NoResize"
+        AllowsTransparency="True" Background="#01000000"
+        Topmost="True" ShowInTaskbar="False">
+    <Grid>
+        <controls:ScreenInkCanvas x:Name="Ink"/>
+
+        <!-- Transient status (screenshot saved etc.) -->
+        <Border x:Name="StatusPill" Visibility="Collapsed"
+                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,26,0,0"
+                Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource AccentBrush}"
+                BorderThickness="1.5" CornerRadius="16" Padding="18,9" IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.55" Color="Black"/>
+            </Border.Effect>
+            <TextBlock x:Name="StatusText" Foreground="{StaticResource TextBrush}"
+                       FontSize="13.5" FontWeight="SemiBold"/>
+        </Border>
+
+        <!-- Floating annotation toolbar -->
+        <Border x:Name="OverlayToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,16" Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1"
+                CornerRadius="17" Padding="9,7">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.55" Color="Black"/>
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="OverlayGrip" Cursor="Hand" Padding="9,12" Background="Transparent"
+                        ToolTip="Drag to move the toolbar">
+                    <UniformGrid Columns="2" Rows="3">
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                        <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
+                    </UniformGrid>
+                </Border>
+
+                <Button x:Name="OvPenBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Pen (P)" Click="OvPen_Click">
+                    <Path Data="{StaticResource IconPen}" Width="18" Height="18" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Fill="Transparent"/>
+                </Button>
+                <Button x:Name="OvHighlighterBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Highlighter (H)" Click="OvHighlighter_Click">
+                    <Path Data="{StaticResource IconHighlighter}" Width="18" Height="18" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Fill="Transparent"/>
+                </Button>
+                <Button x:Name="OvEraserBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Eraser (E) — rub a stroke to remove it" Click="OvEraser_Click">
+                    <Path Data="{StaticResource IconEraser}" Width="18" Height="18" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Fill="Transparent"/>
+                </Button>
+                <Button x:Name="OvLaserBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Laser pointer (L) — fading, never saved" Click="OvLaser_Click">
+                    <Path Data="{StaticResource IconLaser}" Width="18" Height="18" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Fill="Transparent"/>
+                </Button>
+
+                <Border Style="{StaticResource Divider}"/>
+                <StackPanel x:Name="OvColorPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                <Border Style="{StaticResource Divider}"/>
+                <StackPanel x:Name="OvThicknessPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                <Border Style="{StaticResource Divider}"/>
+
+                <Button x:Name="OvUndoBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Undo (Ctrl+Z)" Click="OvUndo_Click">
+                    <Path Data="{StaticResource IconUndo}" Width="17" Height="17" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round" Fill="Transparent"/>
+                </Button>
+                <Button x:Name="OvClearBtn" Style="{StaticResource ToolButton}" Content="Clear"
+                        FontSize="12.5" Width="54"
+                        ToolTip="Clear all screen ink (undo brings it back)" Click="OvClear_Click"/>
+                <Button x:Name="OvShotBtn" Style="{StaticResource ToolButton}"
+                        ToolTip="Save screenshot with ink to Pictures\AhsAnnotate" Click="OvShot_Click">
+                    <Path Data="{StaticResource IconExport}" Width="17" Height="17" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Fill="Transparent"/>
+                </Button>
+                <Button x:Name="OvSlideBtn" Style="{StaticResource ToolButton}" Content="＋ Slide"
+                        FontSize="12.5" Width="68"
+                        ToolTip="Add this annotated screenshot as a new page after the current slide"
+                        Click="OvSlide_Click"/>
+
+                <Border Style="{StaticResource Divider}"/>
+
+                <Button x:Name="OvBubbleBtn" Style="{StaticResource ToolButton}" Content="●"
+                        FontSize="15" Foreground="{StaticResource AccentSoftBrush}"
+                        ToolTip="Back to bubble — ink stays, use any app behind (Esc)"
+                        Click="OvBubble_Click"/>
+                <Button x:Name="OvCloseBtn" Style="{StaticResource ToolButton}" Content="✕"
+                        FontSize="14"
+                        ToolTip="Close screen annotation, back to AhsAnnotate"
+                        Click="OvClose_Click"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

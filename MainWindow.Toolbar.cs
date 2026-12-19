@@ -41,7 +41,6 @@ public partial class MainWindow
     private bool _toolbarDragging;
     private bool _toolbarDragMoved;
     private Point _toolbarDragStart;
-    private Point _toolbarStartPos;
 
     private void BuildToolbar()
     {
@@ -457,6 +456,9 @@ public partial class MainWindow
             if (PenTypePanel != null)
                 PenTypePanel.Visibility = _tool == ToolKind.Highlighter
                     ? Visibility.Collapsed : Visibility.Visible;
+            if (LaserBtn != null)
+                LaserBtn.Visibility = _tool == ToolKind.Highlighter
+                    ? Visibility.Visible : Visibility.Collapsed;
             ColorWheelControl?.SetColor(current);
             if (BrightnessSlider != null && ColorWheelControl != null)
                 BrightnessSlider.Value = ColorWheelControl.Brightness;
@@ -603,6 +605,7 @@ public partial class MainWindow
             ("IconUndo", "Undo", () => Undo_Click(this, new RoutedEventArgs())),
             ("IconNext", "Next page", () => GoToPage(_page + 1)),
             ("IconClock", "Clock on/off", () => ToggleClock()),
+            ("IconScreen", "Screen annotate bubble", () => EnterScreenAnnotateMode()),
         };
 
         for (int i = 0; i < items.Length; i++)
@@ -655,18 +658,17 @@ public partial class MainWindow
         return path;
     }
 
-    // ----- Draggable toolbar -----
+    // ----- Toolbar grip: tap collapses; toolbar itself never moves -----
 
+    /// <summary>The full toolbar is fixed bottom-centre always
+    /// (teacher's instruction). The six-dot grip only collapses it
+    /// into the draggable round bubble on tap — dragging the grip no
+    /// longer repositions the toolbar up/down or sideways.</summary>
     private void Grip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         _toolbarDragging = true;
         _toolbarDragMoved = false;
         _toolbarDragStart = e.GetPosition(Stage);
-        var pos = Toolbar.TransformToAncestor(Stage).Transform(new Point(0, 0));
-        _toolbarStartPos = pos;
-        Toolbar.HorizontalAlignment = HorizontalAlignment.Left;
-        Toolbar.VerticalAlignment = VerticalAlignment.Top;
-        Toolbar.Margin = new Thickness(pos.X, pos.Y, 0, 0);
         Grip.CaptureMouse();
         e.Handled = true;
     }
@@ -675,15 +677,9 @@ public partial class MainWindow
     {
         if (!_toolbarDragging) return;
         var pos = e.GetPosition(Stage);
-        double dx = pos.X - _toolbarDragStart.X;
-        double dy = pos.Y - _toolbarDragStart.Y;
-        if (!Models.ChromeLogic.IsTap(dx, dy)) _toolbarDragMoved = true;
-        if (!_toolbarDragMoved) return; // still a possible tap: don't shift
-        var (x, y) = Models.ChromeLogic.ClampPosition(
-            _toolbarStartPos.X + dx, _toolbarStartPos.Y + dy,
-            Toolbar.ActualWidth, Toolbar.ActualHeight,
-            Stage.ActualWidth, Stage.ActualHeight);
-        Toolbar.Margin = new Thickness(x, y, 0, 0);
+        if (!Models.ChromeLogic.IsTap(pos.X - _toolbarDragStart.X,
+                                      pos.Y - _toolbarDragStart.Y))
+            _toolbarDragMoved = true; // a drag: ignore, toolbar stays put
     }
 
     private void Grip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -691,8 +687,7 @@ public partial class MainWindow
         bool wasTap = _toolbarDragging && !_toolbarDragMoved;
         _toolbarDragging = false;
         Grip.ReleaseMouseCapture();
-        // Tap on the six dots hides the toolbar into the corner pill;
-        // dragging moves it as before.
+        AnchorToolbar();
         if (wasTap) CollapseToolbar();
     }
 }

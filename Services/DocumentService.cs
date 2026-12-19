@@ -94,7 +94,32 @@ public static class DocumentService
     {
         if (entry.OriginalIndex is int index)
             return RenderPage(doc, Math.Clamp(index, 0, doc.PageCount - 1), dpi);
+        if (entry.IsImagePage)
+        {
+            var image = LoadPageImage(doc.SourcePath, entry);
+            if (image != null) return image;
+            // Missing image file: fall through to the fill so the page
+            // (and its ink) still shows instead of crashing.
+        }
         return RenderBlankPage(entry, dpi);
+    }
+
+    /// <summary>Loads an added screenshot/image page PNG from the
+    /// autosave page-images folder. Frozen, safe on any thread.</summary>
+    public static BitmapSource? LoadPageImage(string sourcePath, Models.PageEntry entry)
+    {
+        string? path = AnnotationStore.PageImagePath(sourcePath, entry);
+        if (path == null || !File.Exists(path)) return null;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var decoder = BitmapDecoder.Create(stream,
+                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames[0];
+            frame.Freeze();
+            return frame;
+        }
+        catch { return null; }
     }
 
     /// <summary>Solid-fill bitmap for an added blank page at the given DPI.</summary>

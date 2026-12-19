@@ -17,8 +17,17 @@ public sealed class PageEntry
     public double HeightPt { get; set; }
     /// <summary>Blank-page fill colour as #AARRGGBB (null for original pages).</summary>
     public string? FillColor { get; set; }
+    /// <summary>Added screenshot/image page: file name (not path) of the
+    /// PNG stored in the autosave page-images folder for this document.
+    /// Null for original and blank pages. Bytes live outside the JSON.</summary>
+    public string? ImageFile { get; set; }
 
-    public bool IsBlank => OriginalIndex == null;
+    /// <summary>Added blank page (solid fill, no image).</summary>
+    public bool IsBlank => OriginalIndex == null && ImageFile == null;
+    /// <summary>Added screenshot/image page.</summary>
+    public bool IsImagePage => OriginalIndex == null && ImageFile != null;
+    /// <summary>Any page added by the teacher (blank or image).</summary>
+    public bool IsAdded => OriginalIndex == null;
 
     public static string OriginalId(int index) => $"orig:{index}";
 
@@ -39,13 +48,24 @@ public sealed class PageEntry
         FillColor = fillColor
     };
 
+    public static PageEntry Image(double widthPt, double heightPt, string imageFile) => new()
+    {
+        Id = "img:" + Guid.NewGuid().ToString("N"),
+        OriginalIndex = null,
+        WidthPt = widthPt,
+        HeightPt = heightPt,
+        FillColor = "#FFFFFFFF",
+        ImageFile = imageFile
+    };
+
     public PageEntry Clone() => new()
     {
         Id = Id,
         OriginalIndex = OriginalIndex,
         WidthPt = WidthPt,
         HeightPt = HeightPt,
-        FillColor = FillColor
+        FillColor = FillColor,
+        ImageFile = ImageFile
     };
 }
 
@@ -101,11 +121,19 @@ public static class PageSequence
                     p.WidthPt = originalSizes[oi].WidthPt;
                     p.HeightPt = originalSizes[oi].HeightPt;
                     p.FillColor = null;
+                    p.ImageFile = null;
                 }
                 else
                 {
-                    if (string.IsNullOrWhiteSpace(p.Id) || !p.Id.StartsWith("blank:", StringComparison.Ordinal))
-                        p.Id = "blank:" + Guid.NewGuid().ToString("N");
+                    // Image pages keep only a bare file name (no paths).
+                    if (!string.IsNullOrWhiteSpace(p.ImageFile))
+                        p.ImageFile = System.IO.Path.GetFileName(p.ImageFile.Trim());
+                    if (string.IsNullOrWhiteSpace(p.ImageFile)) p.ImageFile = null;
+                    string prefix = p.ImageFile != null ? "img:" : "blank:";
+                    if (string.IsNullOrWhiteSpace(p.Id) ||
+                        !(p.Id.StartsWith("blank:", StringComparison.Ordinal) ||
+                          p.Id.StartsWith("img:", StringComparison.Ordinal)))
+                        p.Id = prefix + Guid.NewGuid().ToString("N");
                     p.WidthPt = Math.Max(1, p.WidthPt);
                     p.HeightPt = Math.Max(1, p.HeightPt);
                     p.FillColor = string.IsNullOrWhiteSpace(p.FillColor) ? "#FFFFFFFF" : p.FillColor;

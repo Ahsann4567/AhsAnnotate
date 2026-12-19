@@ -62,6 +62,30 @@ public static class ExportService
                 DrawStrokes(gfx, pageStrokes);
                 continue;
             }
+            else if (entry.IsImagePage)
+            {
+                // Added screenshot/image page: image fills the page,
+                // ink drawn on top. Missing file -> fill fallback.
+                page = output.AddPage();
+                page.Width = XUnit.FromPoint(entry.WidthPt);
+                page.Height = XUnit.FromPoint(entry.HeightPt);
+                using var gfx = XGraphics.FromPdfPage(page);
+                string? imagePath = AnnotationStore.PageImagePath(doc.SourcePath, entry);
+                if (imagePath != null && File.Exists(imagePath))
+                {
+                    byte[] png = File.ReadAllBytes(imagePath);
+                    using var xImage = XImage.FromStream(() => new MemoryStream(png));
+                    gfx.DrawImage(xImage, 0, 0, entry.WidthPt, entry.HeightPt);
+                }
+                else
+                {
+                    var (_, fr, fg, fb) = ColorMath.SplitHex(entry.FillColor);
+                    gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, fr, fg, fb)),
+                        0, 0, entry.WidthPt, entry.HeightPt);
+                }
+                DrawStrokes(gfx, pageStrokes);
+                continue;
+            }
             else
             {
                 // Added blank page: same size, slide-colour fill.

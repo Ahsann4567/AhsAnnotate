@@ -91,7 +91,8 @@ both sides. AhsAnnotate breaks that limitation:
   swatch beside the trash icon (or the panel **Colour** button) opens a
   palette + wheel: an added blank page recolours at once, and the picked
   colour becomes the sticky default for every new page until changed
-  (remembered between runs; original slides are never recoloured).
+  (this session only — a fresh start matches the slide colour again;
+  original slides are never recoloured).
   **Any** page can
   be deleted, including original PDF pages (skip content in class):
   **Delete page** button, `Ctrl+Delete`, or — smartboard-friendly, no
@@ -124,7 +125,8 @@ both sides. AhsAnnotate breaks that limitation:
 - **Smooth pen**: strokes are curve-smoothed with pressure filtering, so
   writing feels like a Note stylus — no jitter — and exported ink matches
   the screen exactly.
-- **Laser pointer** (`L`): fading trail for presenting, never saved.
+- **Laser pointer** (`L`, inside the highlighter options): fading
+  trail for presenting, never saved.
 - **Eraser options**: stroke eraser and clear-all-ink for the page.
 - **Air Command-style radial quick menu**: right-click with a drawing tool.
 
@@ -158,16 +160,29 @@ both sides. AhsAnnotate breaks that limitation:
 - **About** (top bar / start screen): who made AhsAnnotate and why,
   version, license and credits.
 - **Hideable toolbar**: tap the six dots on the toolbar (or `Ctrl+H`)
-  and it collapses into a small **Tools** pill in the corner — drag the
-  pill anywhere by hand, tap it to bring the full toolbar back. Dragging
-  the six dots still moves the whole toolbar.
+  and it collapses into a small round pen bubble on the left side — drag
+  the bubble anywhere by hand, tap it to bring the full toolbar back.
+  Dragging the six dots still moves the whole toolbar.
+- **Screen annotate bubble**: the **Screen** button in the bottom
+  toolbar or top bar (or radial
+  menu) shrinks AhsAnnotate to a small round floating bubble so you can
+  use a browser or any app behind it. Tap the bubble to draw over
+  whatever is on screen — pen, highlighter, eraser, laser, palm erase,
+  undo, clear, a screenshot-with-ink button (saved to
+  `Pictures\AhsAnnotate`), and a **＋ Slide** button that inserts the
+  annotated screenshot as a new page after the current slide
+  (annotatable and exported with the document). `Esc` or the ● button returns to the bubble
+  with ink preserved; ✕ returns to AhsAnnotate with your document
+  untouched. The overlay covers the monitor the bubble is on.
 - **Palm erase (board duster)**: rub the smartboard with your whole
   hand / five fingers and ink erases like a duster, with a soft circle
   showing the duster area. One finger still pans, the stylus always
   writes (palm erase never triggers while the stylus is down), and the
   whole rub is one undo (`Ctrl+Z`).
-- **Real-time clock**: current Windows time, top-right, updating every
-  second. Turn it on/off with the top-bar **Clock** button (or the radial
+- **Real-time clock**: current Windows time top-right, 12-hour with
+  seconds, plain thin digits only — no background, no outline; the
+  colour adapts to the slide behind it (white on dark, near-black on
+  light) so it stays readable on any colour, updating every second. Turn it on/off with the top-bar **Clock** button (or the radial
   menu) before presenting; the choice is remembered, and when on it also
   shows in fullscreen. It never blocks the pen and is never exported.
 - Per-monitor DPI awareness: sharp on 1080p, 4K and mixed-DPI setups.

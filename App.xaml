@@ -220,6 +220,18 @@
             </Setter>
         </Style>
 
+        <!-- Shared divider: must live in App resources so every window
+             (main, bubble, screen-annotate overlay) can resolve it.
+             It was MainWindow-only, which crashed Screen mode with
+             a StaticResourceExtension exception. -->
+        <Style x:Key="Divider" TargetType="Border">
+            <Setter Property="Width" Value="1"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Margin" Value="6,0"/>
+            <Setter Property="Background" Value="{StaticResource BorderBrush2}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
         <!-- Icon geometries (24x24, stroke-drawn) -->
         <Geometry x:Key="IconPointer">M4,3 L11.5,21 L13.8,13.3 L21.5,11 Z</Geometry>
         <Geometry x:Key="IconPen">M17,3 a2.8,2.8 0 1 1 4,4 L7.5,20.5 L2,22 L3.5,16.5 Z</Geometry>
@@ -240,6 +252,7 @@
         <Geometry x:Key="IconLibrary">M5,4 L9,4 L9,20 L5,20 Z M11,4 L15,4 L15,20 L11,20 Z M17.5,5 L21,6 L18,20 L14.8,19 Z</Geometry>
         <Geometry x:Key="IconLaser">M5,19 L15,9 M15,5 a2.6,2.6 0 1 1 0.01,0 M19,9 L19.01,9 M15,13 L15.01,13</Geometry>
         <Geometry x:Key="IconTrash">M4,7 L20,7 M9,7 L9,4 L15,4 L15,7 M6,7 L7,20 a1.5,1.5 0 0 0 1.5,1.4 L15.5,21.4 A1.5,1.5 0 0 0 17,20 L18,7 M10,11 L10,17 M14,11 L14,17</Geometry>
+        <Geometry x:Key="IconScreen">M3,5 L21,5 L21,16 L3,16 Z M9,21 L15,21 M12,16 L12,21 M15.5,8.5 L18,11 L12.5,13.5 L10,13.8 L10.3,11.3 Z</Geometry>
         <Geometry x:Key="IconClock">M12,21 a9,9 0 1 1 0.01,0 M12,7 L12,12 L15.5,14</Geometry>
     </Application.Resources>
 </Application>

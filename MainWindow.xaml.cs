@@ -162,6 +162,7 @@ public partial class MainWindow : Window
         ClockText ??= FindName("ClockText") as OutlinedText;
         ClockBtn ??= FindName("ClockBtn") as Button;
         ClockBtnText ??= FindName("ClockBtnText") as TextBlock;
+        ScreenAnnotateBtn ??= FindName("ScreenAnnotateBtn") as Button;
     }
 
     public MainWindow(string? initialFile)
@@ -243,7 +244,10 @@ public partial class MainWindow : Window
             // Any other resize deliberately does NOT refit the page.
         };
 
-        _stickyPageColor = PageColorStore.Load();
+        // Sticky page colour is session-only by design: every app
+        // start, Add Page defaults to the source slide colour again;
+        // only a manual colour change this session makes subsequent
+        // new pages follow the changed colour.
         InitChrome();
         InitMultiSelect();
         InitLibrary(initialFile);
@@ -338,7 +342,7 @@ public partial class MainWindow : Window
     private void ScheduleRender()
     {
         if (_doc == null) return;
-        if (_doc.IsImage && CurrentEntry?.IsBlank != true) return;
+        if (_doc.IsImage && CurrentEntry?.OriginalIndex != null) return;
         // Pan/scroll at an already-rendered DPI needs no re-render.
         if (ReferenceEquals(_cacheDoc, _doc) && _cacheDpi == DesiredDpi() &&
             _pageCache.ContainsKey(_page) &&
@@ -923,6 +927,7 @@ public partial class MainWindow : Window
             if (Canvas.LockMode != MoveLock.Locked)
                 SetLockMode(MoveLock.Free);
         }
+        AnchorToolbar(); // fixed bottom-centre in both modes
         SetToolButtonActive(FullscreenBtn, _fullscreen);
     }
 
@@ -1126,6 +1131,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         _closing = true;
+        CloseScreenAnnotateWindows();
         _renderTimer.Stop();
         _autosaveTimer.Stop();
         _sessionTimer?.Stop();

@@ -5,12 +5,12 @@ using System.Windows.Media;
 namespace AhsAnnotate.Controls;
 
 /// <summary>
-/// Bold white digits with a DUAL outline and NO background fill, so the
-/// clock keeps high contrast on a slide of ANY colour, not just black
-/// or white: an outer white halo separates the digits from saturated
-/// or mid-tone backgrounds, a dark outline inside it defines every
-/// digit on light backgrounds, and the white fill carries dark ones.
-/// Used for the top-right clock overlay.
+/// Minimal clock digits: plain thin normal text, NO outline/halo and
+/// NO background — just the time, like a normal clock readout. The
+/// host sets <see cref="TextColor"/> adaptively from the slide colour
+/// behind the clock (white on dark, near-black on light) so it stays
+/// readable on any colour; mid-tones may enable a subtle 1px shadow.
+/// (Class name kept from the earlier outlined design for XAML compat.)
 /// </summary>
 public sealed class OutlinedText : FrameworkElement
 {
@@ -26,55 +26,60 @@ public sealed class OutlinedText : FrameworkElement
         set => SetValue(TextProperty, value);
     }
 
-    private const double FontSize = 19;
-    // Pen widths are centred on the glyph edge, so each layer shows
-    // roughly half its width outside the previous one.
-    private const double HaloThickness = 9.0;    // outer white halo
-    private const double OutlineThickness = 5.5; // dark outline inside the halo
-    private static readonly Typeface Face = new(
-        new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-    private static readonly Brush Fill = Brushes.White;
-    private static readonly Pen Halo = CreatePen(Colors.White, HaloThickness);
-    private static readonly Pen Outline = CreatePen(
-        Color.FromRgb(0x0B, 0x12, 0x20), OutlineThickness);
+    public static readonly DependencyProperty TextColorProperty =
+        DependencyProperty.Register(nameof(TextColor), typeof(Color), typeof(OutlinedText),
+            new FrameworkPropertyMetadata(Colors.White,
+                FrameworkPropertyMetadataOptions.AffectsRender));
 
-    private static Pen CreatePen(Color color, double thickness)
+    public Color TextColor
     {
-        var pen = new Pen(new SolidColorBrush(color), thickness)
-        {
-            LineJoin = PenLineJoin.Round,
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
-        pen.Freeze();
-        return pen;
+        get => (Color)GetValue(TextColorProperty);
+        set => SetValue(TextColorProperty, value);
     }
 
-    private FormattedText Format()
+    public static readonly DependencyProperty ShadowProperty =
+        DependencyProperty.Register(nameof(Shadow), typeof(bool), typeof(OutlinedText),
+            new FrameworkPropertyMetadata(false,
+                FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Subtle 1px offset shadow for mid-tone backgrounds only.</summary>
+    public bool Shadow
+    {
+        get => (bool)GetValue(ShadowProperty);
+        set => SetValue(ShadowProperty, value);
+    }
+
+    private const double FontSize = 16;
+    private static readonly Typeface Face = new(
+        new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Light, FontStretches.Normal);
+
+    private FormattedText Format(Brush brush)
     {
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         return new FormattedText(Text ?? "", CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight, Face, FontSize, Fill, dpi);
+            FlowDirection.LeftToRight, Face, FontSize, brush, dpi);
     }
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var ft = Format();
-        double pad = HaloThickness; // room for the outermost layer on every side
-        return new Size(ft.WidthIncludingTrailingWhitespace + pad * 2,
-                        ft.Height + pad * 2);
+        var ft = Format(Brushes.White);
+        return new Size(ft.WidthIncludingTrailingWhitespace + 2, ft.Height + 2);
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        var ft = Format();
-        double pad = HaloThickness;
-        Geometry geometry = ft.BuildGeometry(new Point(pad, pad));
-        // Three passes over the same glyph geometry, widest first:
-        // white halo, dark outline, white fill. No background fill —
-        // only the digits and their outlines are ever painted.
-        dc.DrawGeometry(null, Halo, geometry);
-        dc.DrawGeometry(null, Outline, geometry);
-        dc.DrawGeometry(Fill, null, geometry);
+        if (Shadow)
+        {
+            // Opposite-tone 1px shadow, only for mid-tone backgrounds.
+            var shadowBrush = new SolidColorBrush(
+                TextColor == Colors.White
+                    ? Color.FromArgb(140, 0, 0, 0)
+                    : Color.FromArgb(140, 255, 255, 255));
+            shadowBrush.Freeze();
+            dc.DrawText(Format(shadowBrush), new Point(1, 1));
+        }
+        var brush = new SolidColorBrush(TextColor);
+        brush.Freeze();
+        dc.DrawText(Format(brush), new Point(0, 0));
     }
 }

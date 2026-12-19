@@ -1,0 +1,109 @@
+using System.Windows;
+using System.Windows.Media;
+using AhsAnnotate.Models;
+
+namespace AhsAnnotate.Controls;
+
+/// <summary>
+/// Transparent ink surface for screen-annotation mode: draws freehand
+/// strokes (screen DIP coordinates) over whatever app is behind the
+/// overlay window, plus a fading laser trail and the palm-duster
+/// feedback circle. Input is handled by the host window.
+/// </summary>
+public sealed class ScreenInkCanvas : FrameworkElement
+{
+    public List<Stroke> Strokes { get; } = new();
+    public Stroke? Current { get; set; }
+
+    /// <summary>Laser trail points with birth time (ms tick count).</summary>
+    public List<(Point P, long Born)> LaserTrail { get; } = new();
+
+    public Point? DusterCentre { get; set; }
+    public double DusterRadius { get; set; }
+
+    private static readonly Dictionary<string, Brush> BrushCache = new();
+
+    private static Brush BrushFor(string argb, double opacity)
+    {
+        string key = argb + "|" + opacity.ToString("0.00");
+        if (BrushCache.TryGetValue(key, out var cached)) return cached;
+        Color color;
+        try { color = (Color)ColorConverter.ConvertFromString(argb); }
+        catch { color = Colors.Red; }
+        var brush = new SolidColorBrush(color) { Opacity = Math.Clamp(opacity, 0.05, 1) };
+        brush.Freeze();
+        if (BrushCache.Count > 64) BrushCache.Clear();
+        BrushCache[key] = brush;
+        return brush;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        // Near-invisible fill so the whole surface hit-tests for drawing
+        // while staying truly transparent to the eye.
+        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                         null, new Rect(0, 0, ActualWidth, ActualHeight));
+
+        foreach (var stroke in Strokes) DrawStroke(dc, stroke);
+        if (Current != null) DrawStroke(dc, Current);
+
+        // Laser: fading red glow dots, newest brightest.
+        long now = Environment.TickCount64;
+        foreach (var (p, born) in LaserTrail)
+        {
+            double age = (now - born) / 900.0;
+            if (age >= 1) continue;
+            double r = 7 * (1 - age) + 2;
+            var glow = new SolidColorBrush(Color.FromArgb(
+                (byte)(90 * (1 - age)), 0xDC, 0x26, 0x26));
+            dc.DrawEllipse(glow, null, p, r * 1.9, r * 1.9);
+            var core = new SolidColorBrush(Color.FromArgb(
+                (byte)(255 * (1 - age)), 0xEF, 0x44, 0x44));
+            dc.DrawEllipse(core, null, p, r, r);
+        }
+
+        if (DusterCentre is { } c && DusterRadius > 0)
+        {
+            var fill = new SolidColorBrush(Color.FromArgb(38, 0x94, 0xA3, 0xB8));
+            var ring = new Pen(new SolidColorBrush(Color.FromArgb(170, 0xE2, 0xE8, 0xF0)), 1.6)
+            {
+                DashStyle = DashStyles.Dash,
+            };
+            dc.DrawEllipse(fill, ring, c, DusterRadius, DusterRadius);
+        }
+    }
+
+    private static void DrawStroke(DrawingContext dc, Stroke stroke)
+    {
+        var pts = stroke.Points;
+        if (pts.Count == 0) return;
+        var brush = BrushFor(stroke.Color, stroke.EffectiveOpacity);
+
+        if (pts.Count == 1)
+        {
+            double r = Math.Max(1.2, stroke.Width * WidthScale(pts[0].P) / 2);
+            dc.DrawEllipse(brush, null, new Point(pts[0].X, pts[0].Y), r, r);
+            return;
+        }
+
+        // Pressure-varying width: draw segment by segment with round caps,
+        // the same feel as page ink.
+        for (int i = 1; i < pts.Count; i++)
+        {
+            double w = Math.Max(0.8,
+                stroke.Width * WidthScale((pts[i - 1].P + pts[i].P) / 2));
+            var pen = new Pen(brush, w)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round,
+            };
+            dc.DrawLine(pen,
+                new Point(pts[i - 1].X, pts[i - 1].Y),
+                new Point(pts[i].X, pts[i].Y));
+        }
+    }
+
+    private static double WidthScale(double pressure) =>
+        0.45 + Math.Clamp(pressure, 0, 1) * 1.1;
+}

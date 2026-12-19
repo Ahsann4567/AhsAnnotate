@@ -16,10 +16,18 @@ namespace AhsAnnotate;
 public partial class MainWindow
 {
     private bool _toolbarCollapsed;
-    private HorizontalAlignment _toolbarSavedHAlign;
-    private VerticalAlignment _toolbarSavedVAlign;
-    private Thickness _toolbarSavedMargin;
     private Point? _pillPos; // remembered during the session
+
+    /// <summary>The full toolbar's one and only home: fixed
+    /// bottom-centre, always (teacher's instruction). It never moves
+    /// up/down or sideways — only the collapsed bubble is draggable.</summary>
+    internal void AnchorToolbar()
+    {
+        if (Toolbar == null) return;
+        Toolbar.HorizontalAlignment = HorizontalAlignment.Center;
+        Toolbar.VerticalAlignment = VerticalAlignment.Bottom;
+        Toolbar.Margin = new Thickness(0, 0, 0, 14);
+    }
 
     private bool _pillDragging;
     private bool _pillMoved;
@@ -44,7 +52,17 @@ public partial class MainWindow
             ToolbarPill.MouseMove += Pill_MouseMove;
             ToolbarPill.MouseLeftButtonUp += Pill_MouseLeftButtonUp;
         }
+        AnchorToolbar();
         if (Stage != null) Stage.SizeChanged += (_, _) => ClampChromeToStage();
+        if (Canvas != null)
+        {
+            // Refresh clock colour the moment a new page bitmap lands
+            // or the view pans/zooms, not only on the 1s tick.
+            Canvas.PageImageChanged += (_, _) =>
+                Dispatcher.BeginInvoke(UpdateClockColour,
+                    System.Windows.Threading.DispatcherPriority.Background);
+            Canvas.ViewChanged += (_, _) => UpdateClockColour();
+        }
     }
 
     // ----- Collapsible toolbar -----
@@ -59,16 +77,13 @@ public partial class MainWindow
     {
         if (Toolbar == null || ToolbarPill == null || _toolbarCollapsed) return;
         ClosePopovers();
-        _toolbarSavedHAlign = Toolbar.HorizontalAlignment;
-        _toolbarSavedVAlign = Toolbar.VerticalAlignment;
-        _toolbarSavedMargin = Toolbar.Margin;
         Toolbar.Visibility = Visibility.Collapsed;
         _toolbarCollapsed = true;
 
         ToolbarPill.Visibility = Visibility.Visible;
         ToolbarPill.UpdateLayout();
-        double w = ToolbarPill.ActualWidth > 0 ? ToolbarPill.ActualWidth : 76;
-        double h = ToolbarPill.ActualHeight > 0 ? ToolbarPill.ActualHeight : 52;
+        double w = ToolbarPill.ActualWidth > 0 ? ToolbarPill.ActualWidth : 56;
+        double h = ToolbarPill.ActualHeight > 0 ? ToolbarPill.ActualHeight : 56;
         var (x, y) = _pillPos is { } remembered
             ? ChromeLogic.ClampPosition(remembered.X, remembered.Y, w, h,
                                         Stage?.ActualWidth ?? 0, Stage?.ActualHeight ?? 0)
@@ -82,11 +97,8 @@ public partial class MainWindow
         if (Toolbar == null || ToolbarPill == null || !_toolbarCollapsed) return;
         _toolbarCollapsed = false;
         ToolbarPill.Visibility = Visibility.Collapsed;
-        Toolbar.HorizontalAlignment = _toolbarSavedHAlign;
-        Toolbar.VerticalAlignment = _toolbarSavedVAlign;
-        Toolbar.Margin = _toolbarSavedMargin;
+        AnchorToolbar(); // always back to exact bottom-centre
         Toolbar.Visibility = Visibility.Visible;
-        ClampChromeToStage();
     }
 
     private void PlacePill(double x, double y)
@@ -134,10 +146,12 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    /// <summary>Keeps a custom-positioned toolbar / the pill inside the
-    /// stage after resize or fullscreen changes. Never refits the page.</summary>
+    /// <summary>After resize/fullscreen: the full toolbar re-anchors
+    /// to fixed bottom-centre; only the collapsed bubble is clamped
+    /// inside the stage (it alone may be dragged). Never refits page.</summary>
     private void ClampChromeToStage()
     {
+        AnchorToolbar();
         if (Stage == null || Stage.ActualWidth <= 0) return;
         if (_toolbarCollapsed && ToolbarPill != null &&
             ToolbarPill.Visibility == Visibility.Visible)
@@ -148,16 +162,7 @@ public partial class MainWindow
                 Stage.ActualWidth, Stage.ActualHeight);
             PlacePill(x, y);
         }
-        else if (!_toolbarCollapsed && Toolbar != null &&
-                 Toolbar.HorizontalAlignment == HorizontalAlignment.Left &&
-                 Toolbar.VerticalAlignment == VerticalAlignment.Top)
-        {
-            var (x, y) = ChromeLogic.ClampPosition(
-                Toolbar.Margin.Left, Toolbar.Margin.Top,
-                Toolbar.ActualWidth, Toolbar.ActualHeight,
-                Stage.ActualWidth, Stage.ActualHeight);
-            Toolbar.Margin = new Thickness(x, y, 0, 0);
-        }
+        UpdateClockColour();
     }
 
     // ----- Real-time clock -----
@@ -189,5 +194,85 @@ public partial class MainWindow
     {
         if (_closing || ClockText == null) return;
         ClockText.Text = ChromeLogic.FormatClock(DateTime.Now);
+        UpdateClockColour();
+    }
+
+    /// <summary>
+    /// Minimal adaptive clock: sample the rendered page pixels behind
+    /// the clock and pick plain white or near-black thin digits.
+    /// No outline, no background.
+    ///
+    /// Root cause of the old always-white bug: the clock bounds were
+    /// mapped with TransformToAncestor(Canvas), but Canvas is a SIBLING
+    /// of the clock (both children of Stage), not an ancestor — that
+    /// call throws InvalidOperationException, the catch swallowed it,
+    /// and the colour never left its white default. Now bounds come
+    /// from TransformToVisual (valid between any two visuals in the
+    /// same tree) and the pure ChromeLogic.ClockSampleRegion maps
+    /// them through the view transform, clamping into the bitmap so
+    /// off-page clocks sample the nearest page edge instead of
+    /// defaulting to white.
+    /// </summary>
+    private void UpdateClockColour()
+    {
+        if (ClockText == null || !_clockEnabled || _closing) return;
+        try
+        {
+            if (ClockText.ActualWidth <= 0 || Canvas == null)
+            {
+                ApplyClockColour(255, 255, 255);
+                return;
+            }
+            var bitmap = Canvas.PageImage;
+            if (bitmap == null)
+            {
+                // Blank/added page (no bitmap): its fill colour is the
+                // background. No document: dark stage -> white digits.
+                var fill = CurrentEntry?.FillColor;
+                if (fill != null)
+                {
+                    var (_, fr, fg, fb) = ColorMath.SplitHex(fill);
+                    ApplyClockColour(fr, fg, fb);
+                }
+                else ApplyClockColour(11, 18, 32);
+                return;
+            }
+            var bounds = ClockText.TransformToVisual(Canvas)
+                .TransformBounds(new Rect(0, 0,
+                    ClockText.ActualWidth, ClockText.ActualHeight));
+            var region = ChromeLogic.ClockSampleRegion(
+                bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                Canvas.ViewOffset.X, Canvas.ViewOffset.Y, Canvas.ViewScale,
+                Canvas.PageSizePt.Width, Canvas.PageSizePt.Height,
+                bitmap.PixelWidth, bitmap.PixelHeight);
+            if (region == null) { ApplyClockColour(255, 255, 255); return; }
+            var (cx, cy, cw, ch) = region.Value;
+
+            var bgra = bitmap.Format == System.Windows.Media.PixelFormats.Bgra32
+                ? bitmap
+                : new System.Windows.Media.Imaging.FormatConvertedBitmap(bitmap,
+                    System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            int stride = cw * 4;
+            var pixels = new byte[stride * ch];
+            bgra.CopyPixels(new Int32Rect(cx, cy, cw, ch), pixels, stride, 0);
+            var avg = ColorMath.AverageRegion(pixels, cw, ch, stride, 0, 0, cw, ch);
+            if (avg == null) return;
+            ApplyClockColour(avg.Value.R, avg.Value.G, avg.Value.B);
+        }
+        catch (Exception ex)
+        {
+            // Cosmetic, but never invisible again: log instead of the
+            // silent swallow that hid the always-white bug.
+            Services.ErrorLog.Append(ex, "UpdateClockColour");
+        }
+    }
+
+    private void ApplyClockColour(byte bgR, byte bgG, byte bgB)
+    {
+        if (ClockText == null) return;
+        var (hex, shadow) = ColorMath.ClockTextFor(bgR, bgG, bgB);
+        var (_, r, g, b) = ColorMath.SplitHex(hex);
+        ClockText.TextColor = System.Windows.Media.Color.FromRgb(r, g, b);
+        ClockText.Shadow = shadow;
     }
 }

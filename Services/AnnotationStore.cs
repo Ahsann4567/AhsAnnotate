@@ -38,6 +38,40 @@ public static class AnnotationStore
 
     public static string CacheDir => Path.Combine(AppDataDir, "cache");
 
+    /// <summary>Folder holding added screenshot/image page PNGs for one
+    /// document, beside its autosave JSON (bytes never bloat the JSON).</summary>
+    public static string PageImagesDir(string sourcePath) =>
+        PageImagesDir(AnnotationsDir, sourcePath);
+
+    public static string PageImagesDir(string annotationsDir, string sourcePath) =>
+        Path.Combine(annotationsDir, "page-images", FileIdentity(sourcePath));
+
+    /// <summary>Stores an added image page's PNG bytes; returns the bare
+    /// file name to persist on the PageEntry.</summary>
+    public static string SavePageImage(string sourcePath, string pageId, byte[] pngBytes)
+    {
+        string dir = PageImagesDir(sourcePath);
+        Directory.CreateDirectory(dir);
+        string safeId = string.Concat(pageId.Where(c => char.IsLetterOrDigit(c) || c == '-'));
+        string name = (safeId.Length > 0 ? safeId : Guid.NewGuid().ToString("N")) + ".png";
+        string tmp = Path.Combine(dir, name + ".tmp");
+        File.WriteAllBytes(tmp, pngBytes);
+        File.Move(tmp, Path.Combine(dir, name), overwrite: true);
+        return name;
+    }
+
+    /// <summary>Full path of an added image page's PNG, or null.</summary>
+    public static string? PageImagePath(string sourcePath, Models.PageEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.ImageFile)) return null;
+        try
+        {
+            return Path.Combine(PageImagesDir(sourcePath),
+                Path.GetFileName(entry.ImageFile));
+        }
+        catch { return null; }
+    }
+
     /// <summary>Stable identity hash for a file: path + length + last write time.</summary>
     public static string FileIdentity(string path)
     {

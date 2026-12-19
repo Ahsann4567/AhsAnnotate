@@ -38,13 +38,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="Divider" TargetType="Border">
-            <Setter Property="Width" Value="1"/>
-            <Setter Property="Height" Value="24"/>
-            <Setter Property="Margin" Value="6,0"/>
-            <Setter Property="Background" Value="{StaticResource BorderBrush2}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
     </Window.Resources>
 
     <Grid>
@@ -75,6 +68,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -82,7 +76,7 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}"
                                FontWeight="Bold" FontSize="15" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="VersionLabel" Text="v0.3.0" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="VersionLabel" Text="v0.3.1" Foreground="{StaticResource MutedBrush}"
                                FontSize="11.5" Margin="6,2,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -188,7 +182,19 @@
                         <TextBlock x:Name="ClockBtnText" Text="Clock: On" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button Grid.Column="15" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
+                <Button x:Name="ScreenAnnotateBtn" Grid.Column="15" Style="{StaticResource LabelButton}"
+                        Margin="8,0,0,0"
+                        ToolTip="Screen annotate: shrink AhsAnnotate to a floating bubble, use any app/browser behind it, tap the bubble to draw over the screen"
+                        Click="ScreenAnnotate_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconScreen}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round" Fill="Transparent"/>
+                        <TextBlock Text="Screen" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="16" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
                         ToolTip="Fullscreen (F11)" Click="Fullscreen_Click">
                     <Path Data="{StaticResource IconFullscreen}" Width="17" Height="17" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -654,9 +660,6 @@
                         <Button x:Name="ProtractorBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Protractor"
                                 Margin="3" ToolTip="Protractor overlay (drag centre hub)"
                                 Click="Protractor_Click"/>
-                        <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="46" Content="Laser"
-                                Margin="3" ToolTip="Laser pointer (L) — fading trail, never saved"
-                                Click="Laser_Click"/>
                     </UniformGrid>
                     <TextBlock Text="Compass is one-shot: release finishes and returns to pen. Other instruments: Esc dismisses."
                                Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,9,0,0"
@@ -712,6 +715,13 @@
                     <TextBlock x:Name="PenPopTitle" Text="PEN" Foreground="{StaticResource MutedBrush}"
                                FontSize="11" FontWeight="Bold" Margin="0,0,0,9"/>
                     <UniformGrid x:Name="PenTypePanel" Columns="2"/>
+                    <!-- Laser lives inside the highlighter options
+                         (teacher's request); shown only in highlighter
+                         mode, keyboard L still works everywhere. -->
+                    <Button x:Name="LaserBtn" Style="{StaticResource LabelButton}" MinHeight="48"
+                            Content="Laser pointer" Margin="0,2,0,2" Visibility="Collapsed"
+                            ToolTip="Laser pointer (L) — fading trail, never saved"
+                            Click="Laser_Click"/>
                     <Grid Margin="0,12,0,2">
                         <TextBlock Text="Thickness" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
                         <TextBlock x:Name="ThickValue" Foreground="{StaticResource TextBrush}" FontSize="12"
@@ -776,20 +786,27 @@
                     <DropShadowEffect BlurRadius="30" ShadowDepth="7" Opacity="0.55" Color="Black"/>
                 </Border.Effect>
                 <StackPanel HorizontalAlignment="Center">
-                    <Image Source="Assets/icon.png" Width="76" Height="76"
+                    <Image Source="Assets/icon.png" Width="60" Height="60"
                            HorizontalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock Text="AhsAnnotate" Foreground="{StaticResource TextBrush}" FontSize="24"
-                               FontWeight="Bold" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                               FontWeight="Bold" HorizontalAlignment="Center" Margin="0,10,0,0"/>
                     <TextBlock Text="Your page. Your zoom. Your ink."
                                Foreground="{StaticResource AccentSoftBrush}" FontSize="13"
                                HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.0"
+                    <TextBlock x:Name="AboutVersionText" Text="Version 0.3.1"
                                Foreground="{StaticResource MutedBrush}" FontSize="12"
                                HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                    <Ellipse Width="104" Height="104" HorizontalAlignment="Center" Margin="0,16,0,0"
+                             Stroke="{StaticResource AccentSoftBrush}" StrokeThickness="2.5"
+                             RenderOptions.BitmapScalingMode="HighQuality">
+                        <Ellipse.Fill>
+                            <ImageBrush ImageSource="Assets/creator.jpg" Stretch="UniformToFill"/>
+                        </Ellipse.Fill>
+                    </Ellipse>
                     <TextBlock Text="Created by AhsAn (Ahsanul Haque)"
                                Foreground="{StaticResource TextBrush}" FontSize="14.5"
-                               FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
+                               FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,0"/>
                     <TextBlock Text="Annotating A4 PDFs in the browser was painful: pages shrank small on a wide monitor and writing on them was a struggle. AhsAnnotate was made to solve that problem, free for every teacher and student."
                                Foreground="{StaticResource MutedBrush}" FontSize="12.5"
                                TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0"/>
@@ -877,7 +894,7 @@
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Border x:Name="Grip" Cursor="Hand" Padding="9,12" Background="Transparent"
-                            ToolTip="Tap the dots to hide the toolbar · drag to move it (Ctrl+H)"
+                            ToolTip="Tap the dots to hide the toolbar into a bubble (Ctrl+H)"
                             MouseLeftButtonDown="Grip_MouseLeftButtonDown">
                         <UniformGrid Columns="2" Rows="3">
                             <Ellipse Width="4" Height="4" Margin="1.5" Fill="#475569"/>
@@ -904,7 +921,7 @@
                               StrokeEndLineCap="Round" Fill="Transparent"/>
                     </Button>
                     <Button x:Name="HighlighterBtn" Style="{StaticResource ToolButton}" Tag="Highlighter"
-                            ToolTip="Highlighter (H)" Click="Tool_Click">
+                            ToolTip="Highlighter (H) — click again for options incl. laser pointer" Click="Tool_Click">
                         <Path Data="{StaticResource IconHighlighter}" Width="18" Height="18" Stretch="Uniform"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
@@ -918,19 +935,27 @@
                               StrokeEndLineCap="Round" Fill="Transparent"/>
                     </Button>
 
-                    <Button x:Name="SelectBtn" Style="{StaticResource ToolButton}" Tag="Select"
-                            ToolTip="Select (S): drag a box, then move / resize / Delete annotations"
-                            Click="Tool_Click">
-                        <Path Data="{StaticResource IconSelect}" Width="18" Height="18" Stretch="Uniform"
-                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeDashArray="3 2" Fill="Transparent"/>
-                    </Button>
                     <Button x:Name="ShapesBtn" Style="{StaticResource ToolButton}" Tag="Shapes"
                             ToolTip="Shapes (T): line, arrow, rectangle, circle, triangle, axes, ruler"
                             Click="Tool_Click">
                         <Path Data="{StaticResource IconShapes}" Width="18" Height="18" Stretch="Uniform"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               StrokeThickness="1.9" StrokeLineJoin="Round" Fill="Transparent"/>
+                    </Button>
+                    <Button x:Name="ScreenToolbarBtn" Style="{StaticResource ToolButton}"
+                            ToolTip="Screen annotate: bubble over browser / any app, tap bubble to write on it"
+                            Click="ScreenAnnotate_Click">
+                        <Path Data="{StaticResource IconScreen}" Width="18" Height="18" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" Fill="Transparent"/>
+                    </Button>
+                    <Button x:Name="SelectBtn" Style="{StaticResource ToolButton}" Tag="Select"
+                            ToolTip="Select (S): drag a box, then move / resize / Delete annotations"
+                            Click="Tool_Click">
+                        <Path Data="{StaticResource IconSelect}" Width="18" Height="18" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeLineJoin="Round" StrokeDashArray="3 2" Fill="Transparent"/>
                     </Button>
 
                     <Border Style="{StaticResource Divider}"/>
@@ -1005,39 +1030,44 @@
                 </StackPanel>
             </Border>
 
-            <!-- Collapsed toolbar pill: tap to expand, drag to move.
+            <!-- Collapsed toolbar bubble: round pen bubble, defaults to
+                 the LEFT side. Tap to expand, drag to move.
                  Handlers wired in code (no template handlers). -->
             <Border x:Name="ToolbarPill" Visibility="Collapsed"
+                    Width="56" Height="56"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
-                    Background="{StaticResource PanelBrush}"
-                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1.5"
-                    CornerRadius="26" Padding="16,12" Cursor="Hand"
+                    CornerRadius="28" Cursor="Hand"
+                    BorderBrush="#C7D2FE" BorderThickness="1.5"
                     ToolTip="Tap to show the toolbar · drag to move it (Ctrl+H)">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.35,0.3" GradientOrigin="0.35,0.3" RadiusX="0.85" RadiusY="0.85">
+                        <GradientStop Color="#818CF8" Offset="0"/>
+                        <GradientStop Color="#4F46E5" Offset="0.55"/>
+                        <GradientStop Color="#312E81" Offset="1"/>
+                    </RadialGradientBrush>
+                </Border.Background>
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.55" Color="Black"/>
                 </Border.Effect>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <UniformGrid Columns="2" Rows="3" VerticalAlignment="Center">
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                        <Ellipse Width="5" Height="5" Margin="2" Fill="#94A3B8"/>
-                    </UniformGrid>
-                    <TextBlock Text="Tools" Foreground="{StaticResource TextBrush}"
-                               FontSize="15" FontWeight="Bold" Margin="10,0,2,0"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
+                <Grid>
+                    <Ellipse Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Stroke="#66FFFFFF" StrokeThickness="1.2" Fill="#1AFFFFFF"/>
+                    <Path Data="{StaticResource IconPen}" Width="24" Height="24" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Stroke="White" StrokeThickness="2" StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                    <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                             Margin="0,0,7,7" Fill="#DC2626" Stroke="White" StrokeThickness="1.5"/>
+                </Grid>
             </Border>
 
             <!-- Real-time clock: top-right, Windows system time.
-                 Digits only, NO background: white fill with a strong dark
-                 outline keeps contrast high on any slide colour.
-                 Hit-test invisible so it never blocks the pen. -->
+                 Plain thin digits only, NO background, NO outline;
+                 colour adapts to the slide behind it (white on dark,
+                 near-black on light). Hit-test invisible. -->
             <controls:OutlinedText x:Name="ClockText" Text="--:--:--"
                                    HorizontalAlignment="Right" VerticalAlignment="Top"
-                                   Margin="0,10,10,0" IsHitTestVisible="False"/>
+                                   Margin="0,16,30,0" IsHitTestVisible="False"/>
         </Grid>
     </Grid>
 </Window>
